@@ -29,7 +29,8 @@ export type ImageScanReply =
   | { ok: false; error: string }
 
 export type LinkPreflightReply =
-  | { ok: true; report: ScanReport; blocked: boolean }
+  | { ok: true; report: ScanReport; blocked: boolean; needsConfirmation: boolean; warning?: string }
+  | { ok: true; locallyAllowed: true }
   | { ok: false; error: string }
 
 export type RuntimeRequest =
@@ -37,7 +38,9 @@ export type RuntimeRequest =
   | { type: 'SCAN_PAGE'; url: string }
   | { type: 'SCAN_IMAGE'; dataUrl: string }
   | { type: 'PREFLIGHT_LINK'; url: string }
+  | { type: 'ALLOW_LOCAL_LINK'; url: string }
 
 export type ExtensionEvent =
   | { type: 'SHOW_REPORT'; report: ScanReport }
+  | { type: 'SHOW_IMAGE_RESULT'; result: ImageScanResult }
   | { type: 'SHOW_ERROR'; error: string }

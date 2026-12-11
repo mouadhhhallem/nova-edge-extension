@@ -6,6 +6,8 @@ export const AI_IMAGE_MODEL = 'onnx-community/ai-image-detection-ONNX'
 export const AI_IMAGE_MODEL_REVISION = 'e3cfe99f2841930a040a6281682c10c989965603'
 export const AI_IMAGE_MODEL_Q4_BYTES = 56_757_898
 export const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp'])
+const LIKELY_AI_THRESHOLD = 0.9
+const LIKELY_REAL_THRESHOLD = 0.1
 
 export function validateImageFile(file: { type: string; size: number }): void {
   if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
@@ -23,8 +25,8 @@ export function classifyAiScore(aiScore: number): ImageScanResult {
   }
 
   let verdict: ImageVerdict
-  if (aiScore >= 0.8) verdict = 'likely-ai'
-  else if (aiScore <= 0.2) verdict = 'likely-real'
+  if (aiScore >= LIKELY_AI_THRESHOLD) verdict = 'likely-ai'
+  else if (aiScore <= LIKELY_REAL_THRESHOLD) verdict = 'likely-real'
   else verdict = 'inconclusive'
 
   return { verdict, aiScore }

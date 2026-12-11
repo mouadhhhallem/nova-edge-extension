@@ -30,14 +30,20 @@
       </section>
       <p class="privacy">The current page address or selected text is sent only when scanned. Clicked destinations are checked before navigation.</p>
       <section class="image-check" aria-labelledby="image-check-title">
-        <h2 id="image-check-title">AI image check</h2>
-        <p class="image-help">Choose a still image or saved video thumbnail. Video files are rejected; only the selected image is analyzed.</p>
+        <div class="section-heading">
+          <span class="section-icon" aria-hidden="true">✦</span>
+          <div>
+            <p class="section-kicker">ON-DEVICE ANALYSIS</p>
+            <h2 id="image-check-title">AI image check</h2>
+          </div>
+        </div>
+        <p class="image-help">Choose a still image, or right-click an image or video frame on a page and select <strong>Scan image with NOVA</strong> or <strong>Scan video frame with NOVA</strong>. For video, only the visible frame is checked.</p>
         <label class="file-picker" for="image-file">Choose an image</label>
         <input id="image-file" type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" />
         <img id="image-preview" alt="Selected image preview" hidden />
         <button id="scan-image" type="button" disabled>Check image</button>
         <p class="image-status" id="image-status" aria-live="polite">No image selected.</p>
-        <p class="model-note">Image pixels stay on this device. First use downloads about 57 MB of model weights from Hugging Face. This model was trained mainly on older AI images; its score is not a calibrated probability or proof.</p>
+        <p class="model-note">Image pixels stay on this device. First use downloads about 57 MB of model weights. AI-image detectors can be wrong—even confident scores are not proof. NOVA reports uncertain results rather than forcing a verdict.</p>
       </section>
     </main>
     <script type="module" src="/src/popup.ts"></script>

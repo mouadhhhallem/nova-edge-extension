@@ -14,3 +14,8 @@ test('image score distinguishes strong results from an uncertain middle band', (
   assert.deepEqual(classifyAiScore(0.5), { verdict: 'inconclusive', aiScore: 0.5 })
   assert.throws(() => classifyAiScore(Number.NaN), /invalid score/i)
 })
+
+test('Sightengine benchmark outputs that misclassify its real example stay inconclusive', () => {
+  assert.equal(classifyAiScore(0.7563).verdict, 'inconclusive')
+  assert.equal(classifyAiScore(0.8721).verdict, 'inconclusive')
+})

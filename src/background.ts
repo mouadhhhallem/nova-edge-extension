@@ -9,9 +9,24 @@ import type {
   ScanReport,
 } from './shared/types.ts'
 
-const MENU_ID = 'nova-scan-selected-text'
+const MENU_TEXT_ID = 'nova-scan-selected-text'
+const MENU_IMAGE_ID = 'nova-scan-image'
+const MENU_VIDEO_ID = 'nova-scan-video-frame'
 const BLOCK_RULE_ID_START = 20_000
+const LOCAL_ALLOWED_URLS_KEY = 'novaAllowedUrls'
+const MAX_SCREENSHOT_DATA_URL_LENGTH = 30 * 1024 * 1024
 let offscreenCreation: Promise<void> | undefined
+let legacyBlockCleanup: Promise<void> | undefined
+
+type ContextMediaRect = {
+  left: number
+  top: number
+  width: number
+  height: number
+  viewportWidth: number
+  viewportHeight: number
+  topLevel: boolean
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'NOVA could not complete the scan.'
@@ -36,6 +51,30 @@ function isImageScanReply(value: unknown): value is ImageScanReply {
   )
 }
 
+function isContextMediaRect(value: unknown): value is ContextMediaRect {
+  if (typeof value !== 'object' || value === null) return false
+  const rect = value as Record<string, unknown>
+  return (
+    typeof rect.left === 'number' &&
+    Number.isFinite(rect.left) &&
+    typeof rect.top === 'number' &&
+    Number.isFinite(rect.top) &&
+    typeof rect.width === 'number' &&
+    Number.isFinite(rect.width) &&
+    rect.width > 0 &&
+    typeof rect.height === 'number' &&
+    Number.isFinite(rect.height) &&
+    rect.height > 0 &&
+    typeof rect.viewportWidth === 'number' &&
+    Number.isFinite(rect.viewportWidth) &&
+    rect.viewportWidth > 0 &&
+    typeof rect.viewportHeight === 'number' &&
+    Number.isFinite(rect.viewportHeight) &&
+    rect.viewportHeight > 0 &&
+    typeof rect.topLevel === 'boolean'
+  )
+}
+
 function parseRequest(value: unknown): RuntimeRequest | null {
   if (typeof value !== 'object' || value === null || !('type' in value)) return null
   const candidate = value as { type?: unknown; url?: unknown; dataUrl?: unknown }
@@ -53,6 +92,9 @@ function parseRequest(value: unknown): RuntimeRequest | null {
   }
   if (candidate.type === 'PREFLIGHT_LINK' && typeof candidate.url === 'string') {
     return { type: 'PREFLIGHT_LINK', url: candidate.url }
+  }
+  if (candidate.type === 'ALLOW_LOCAL_LINK' && typeof candidate.url === 'string') {
+    return { type: 'ALLOW_LOCAL_LINK', url: candidate.url }
   }
   return null
 }
@@ -85,35 +127,112 @@ async function scanImage(dataUrl: string): Promise<ImageScanReply> {
   return response
 }
 
-async function blockHost(hostname: string): Promise<void> {
-  const rules = await chrome.declarativeNetRequest.getDynamicRules()
-  if (rules.some((rule) => rule.condition.urlFilter === `||${hostname}^`)) return
+async function scanVisibleCrop(dataUrl: string, rect: ContextMediaRect): Promise<ImageScanReply> {
+  if (dataUrl.length > MAX_SCREENSHOT_DATA_URL_LENGTH) {
+    throw new Error('The visible tab screenshot is too large to analyze locally.')
+  }
+  await ensureOffscreenDocument()
+  const response: unknown = await chrome.runtime.sendMessage({
+    type: 'CLASSIFY_VISIBLE_CROP',
+    dataUrl,
+    rect,
+  })
+  if (!isImageScanReply(response)) {
+    throw new Error('The local image detector returned an invalid response.')
+  }
+  return response
+}
 
-  const managedRules = rules.filter((rule) => rule.id >= BLOCK_RULE_ID_START)
-  if (managedRules.length >= 5_000) {
-    throw new Error('NOVA reached the browser limit for blocked sites; this link remains blocked for this click.')
+function normalizedUrlKey(rawUrl: string): string {
+  const url = new URL(rawUrl)
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+    throw new Error('NOVA can only allow or block ordinary HTTP or HTTPS addresses.')
+  }
+  url.hash = ''
+  return url.href
+}
+
+function exactUrlRegex(rawUrl: string): string {
+  const key = normalizedUrlKey(rawUrl)
+  return `^${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`
+}
+
+async function localAllowedUrls(): Promise<string[]> {
+  const stored = await chrome.storage.local.get(LOCAL_ALLOWED_URLS_KEY)
+  const value: unknown = stored[LOCAL_ALLOWED_URLS_KEY]
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : []
+}
+
+async function removeBlockForUrl(rawUrl: string): Promise<void> {
+  const regexFilter = exactUrlRegex(rawUrl)
+  const rules = await chrome.declarativeNetRequest.getDynamicRules()
+  const removeRuleIds = rules
+    .filter((rule) => rule.id >= BLOCK_RULE_ID_START && rule.condition.regexFilter === regexFilter)
+    .map((rule) => rule.id)
+  if (removeRuleIds.length > 0) {
+    await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds })
+  }
+}
+
+async function addLocalUrlAllow(rawUrl: string): Promise<void> {
+  const key = normalizedUrlKey(rawUrl)
+  const allowed = await localAllowedUrls()
+  if (!allowed.includes(key)) {
+    await chrome.storage.local.set({
+      [LOCAL_ALLOWED_URLS_KEY]: [...allowed.slice(-499), key],
+    })
+  }
+  await removeBlockForUrl(key)
+}
+
+async function blockUrl(rawUrl: string): Promise<void> {
+  const regexFilter = exactUrlRegex(rawUrl)
+  const rules = await chrome.declarativeNetRequest.getDynamicRules()
+  if (rules.some((rule) => rule.condition.regexFilter === regexFilter)) return
+
+  if (rules.length >= 5_000) {
+    throw new Error('NOVA reached the browser limit for blocked links; this destination remains stopped for this click.')
   }
 
-  const ruleId = Math.max(BLOCK_RULE_ID_START - 1, ...managedRules.map((rule) => rule.id)) + 1
+  const ruleId = Math.max(BLOCK_RULE_ID_START - 1, ...rules.map((rule) => rule.id)) + 1
   await chrome.declarativeNetRequest.updateDynamicRules({
     addRules: [
       {
         id: ruleId,
         priority: 1,
         action: { type: 'block' },
-        condition: { urlFilter: `||${hostname}^` },
+        condition: { regexFilter },
       },
     ],
   })
 }
 
 async function preflightLink(rawUrl: string): Promise<LinkPreflightReply> {
-  const report = await scanUrl(rawUrl)
-  const url = new URL(rawUrl)
-  if (report.severity === 'safe') return { ok: true, report, blocked: false }
+  await ensureLegacyHostBlocksRemoved()
+  const key = normalizedUrlKey(rawUrl)
+  if ((await localAllowedUrls()).includes(key)) {
+    await removeBlockForUrl(key)
+    return { ok: true, locallyAllowed: true }
+  }
 
-  await blockHost(url.hostname)
-  return { ok: true, report, blocked: true }
+  const report = await scanUrl(rawUrl)
+  const blocked = report.severity === 'threat'
+  let warning: string | undefined
+  if (blocked) {
+    try {
+      await blockUrl(key)
+    } catch (error) {
+      warning = `This click is stopped, but NOVA could not save the exact-URL browser block: ${errorMessage(error)}`
+      console.error(warning)
+    }
+  }
+  return {
+    ok: true,
+    report,
+    blocked,
+    needsConfirmation: report.severity === 'suspicious' || report.severity === 'unknown',
+    ...(warning ? { warning } : {}),
+  }
 }
 
 async function sendToTab(tabId: number, event: ExtensionEvent): Promise<void> {
@@ -125,6 +244,25 @@ async function sendToTab(tabId: number, event: ExtensionEvent): Promise<void> {
     await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] })
   }
   await chrome.tabs.sendMessage(tabId, event)
+}
+
+async function scanContextMedia(tabId: number, frameId: number, windowId: number): Promise<void> {
+  const response: unknown = await chrome.tabs.sendMessage(
+    tabId,
+    { type: 'GET_CONTEXT_MEDIA_RECT' },
+    { frameId },
+  )
+  if (!isContextMediaRect(response)) {
+    throw new Error('Right-click a visible image or video frame, then choose Scan with NOVA.')
+  }
+  if (!response.topLevel) {
+    throw new Error('Images inside embedded frames cannot be cropped reliably yet. Try opening the image in the main page.')
+  }
+
+  const screenshot = await chrome.tabs.captureVisibleTab(windowId, { format: 'png' })
+  const scan = await scanVisibleCrop(screenshot, response)
+  if (!scan.ok) throw new Error(scan.error)
+  await sendToTab(tabId, { type: 'SHOW_IMAGE_RESULT', result: scan.result })
 }
 
 async function activeHttpTab(): Promise<{ tabId: number; url: string }> {
@@ -149,12 +287,16 @@ async function activeHttpTab(): Promise<{ tabId: number; url: string }> {
 
 async function handleRequest(
   request: RuntimeRequest,
-): Promise<ScanReply | ImageScanReply | LinkPreflightReply> {
+): Promise<ScanReply | ImageScanReply | LinkPreflightReply | { ok: true }> {
   if (request.type === 'SCAN_PAGE') {
     return { ok: true, report: await scanUrl(request.url) }
   }
   if (request.type === 'SCAN_IMAGE') return scanImage(request.dataUrl)
   if (request.type === 'PREFLIGHT_LINK') return preflightLink(request.url)
+  if (request.type === 'ALLOW_LOCAL_LINK') {
+    await addLocalUrlAllow(request.url)
+    return { ok: true }
+  }
 
   const { tabId, url } = await activeHttpTab()
   const report = await scanUrl(url)
@@ -169,25 +311,51 @@ async function handleRequest(
   return warning ? { ok: true, report, warning } : { ok: true, report }
 }
 
-chrome.runtime.onInstalled.addListener(() => {
+async function removeLegacyHostBlocks(): Promise<void> {
+  const rules = await chrome.declarativeNetRequest.getDynamicRules()
+  const removeRuleIds = rules
+    .filter((rule) => rule.id >= BLOCK_RULE_ID_START && rule.condition.urlFilter?.startsWith('||'))
+    .map((rule) => rule.id)
+  if (removeRuleIds.length > 0) {
+    await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds })
+  }
+}
+
+async function ensureLegacyHostBlocksRemoved(): Promise<void> {
+  if (!legacyBlockCleanup) legacyBlockCleanup = removeLegacyHostBlocks()
+  try {
+    await legacyBlockCleanup
+  } catch (error) {
+    legacyBlockCleanup = undefined
+    throw error
+  }
+}
+
+chrome.runtime.onInstalled.addListener((details) => {
+  if (details.reason === 'update') {
+    void ensureLegacyHostBlocksRemoved().catch((error: unknown) => {
+      console.error(`NOVA could not migrate old host-wide blocks: ${errorMessage(error)}`)
+    })
+  }
+
   chrome.contextMenus.removeAll(() => {
     if (chrome.runtime.lastError) {
       console.error(`NOVA context menu could not be reset: ${chrome.runtime.lastError.message}`)
       return
     }
 
-    chrome.contextMenus.create(
-      {
-        id: MENU_ID,
-        title: 'Scan selected text with NOVA',
-        contexts: ['selection'],
-      },
-      () => {
+    const menus: chrome.contextMenus.CreateProperties[] = [
+      { id: MENU_TEXT_ID, title: 'Scan selected text with NOVA', contexts: ['selection'] },
+      { id: MENU_IMAGE_ID, title: 'Scan image with NOVA', contexts: ['image'] },
+      { id: MENU_VIDEO_ID, title: 'Scan video frame with NOVA', contexts: ['video'] },
+    ]
+    for (const menu of menus) {
+      chrome.contextMenus.create(menu, () => {
         if (chrome.runtime.lastError) {
-          console.error(`NOVA context menu could not be created: ${chrome.runtime.lastError.message}`)
+          console.error(`NOVA context menu "${menu.id}" could not be created: ${chrome.runtime.lastError.message}`)
         }
-      },
-    )
+      })
+    }
   })
 })
 
@@ -204,7 +372,23 @@ chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) =
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   const tabId = tab?.id
-  if (info.menuItemId !== MENU_ID || typeof tabId !== 'number') return
+  if (typeof tabId !== 'number') return
+
+  if (info.menuItemId === MENU_IMAGE_ID || info.menuItemId === MENU_VIDEO_ID) {
+    const windowId = tab?.windowId
+    if (typeof windowId !== 'number') return
+    void scanContextMedia(tabId, info.frameId ?? 0, windowId).catch(async (error: unknown) => {
+      const message = errorMessage(error)
+      try {
+        await sendToTab(tabId, { type: 'SHOW_ERROR', error: message })
+      } catch (displayError) {
+        console.error(`NOVA media scan failed: ${message}; the error could not be shown: ${errorMessage(displayError)}`)
+      }
+    })
+    return
+  }
+
+  if (info.menuItemId !== MENU_TEXT_ID) return
 
   const text = info.selectionText || ''
   void scanMessage(text)
