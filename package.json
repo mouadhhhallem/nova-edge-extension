@@ -6,6 +6,7 @@
   "description": "Privacy-first Microsoft Edge extension companion for the NOVA scanner",
   "scripts": {
     "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
     "test": "node --test src/shared/*.test.ts"
   },
   "keywords": [

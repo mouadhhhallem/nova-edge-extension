@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "NOVA — Page & Image Safety",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Check clicked links before navigating and analyze selected images locally.",
   "permissions": ["activeTab", "scripting", "contextMenus", "offscreen", "declarativeNetRequest", "storage"],
   "host_permissions": ["http://*/*", "https://*/*"],

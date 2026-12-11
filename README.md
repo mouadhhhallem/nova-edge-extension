@@ -39,6 +39,10 @@ npm run build
 4. Review the requested website access and load the extension.
 5. Open the toolbar popup to scan the current page or choose an image. Click a link to have NOVA pre-check its destination; right-click selected text, an image, or a video frame to scan it.
 
+To update an already-loaded copy, run `npm run build`, then click that extension's **Reload** button on `edge://extensions` (reloading the Edge window alone does not rebuild the extension). Confirm the card's loaded path ends in `nova-edge-extension\dist`, then refresh open website tabs. Open NOVA from its toolbar icon; opening `dist\popup.html` as a file is only a visual preview and does not provide extension APIs.
+
+For a visual-only preview, run `npm run preview` after building and open the local address it prints. Scanning actions require the extension to be loaded in Edge.
+
 ## Status meanings
 
 - **Green — No known threat detected:** the scan completed without indicators; this is not a guarantee of safety.
