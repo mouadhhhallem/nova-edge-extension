@@ -1,10 +1,26 @@
 {
   "manifest_version": 3,
-  "name": "NOVA — Message & Page Safety",
+  "name": "NOVA — Page & Image Safety",
   "version": "0.1.0",
-  "description": "Scan a page or selected message text with NOVA when you ask.",
-  "permissions": ["activeTab", "scripting", "contextMenus"],
-  "host_permissions": ["https://nova-scanner.onrender.com/*"],
+  "description": "Check clicked links before navigating and analyze selected images locally.",
+  "permissions": ["activeTab", "scripting", "contextMenus", "offscreen", "declarativeNetRequest"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co"
+  },
+  "offscreen": {
+    "document": "offscreen.html",
+    "reasons": ["WORKERS"],
+    "justification": "Run the downloaded ONNX image classifier in a browser page without sending images to a server."
+  },
   "background": {
     "service_worker": "background.js",
     "type": "module"
