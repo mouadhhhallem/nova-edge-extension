@@ -1,0 +1,137 @@
+:root {
+  color: #20242a;
+  background: #f5f6f7;
+  font-family: Inter, "Segoe UI", sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  width: 340px;
+  min-height: 360px;
+  margin: 0;
+}
+
+.panel {
+  padding: 18px;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.eyebrow {
+  margin: 0 0 5px;
+  color: #707781;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+
+h1 {
+  margin: 0;
+  font-size: 21px;
+}
+
+.status-pill {
+  display: flex;
+  gap: 5px;
+  padding: 8px 10px;
+  border: 1px solid #d5d9de;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.68);
+}
+
+.dot {
+  width: 12px;
+  height: 12px;
+  border: 1px solid #727983;
+  border-radius: 50%;
+  background: white;
+}
+
+.dot[data-active="true"][data-tone="safe"] {
+  background: #20a45b;
+}
+
+.dot[data-active="true"][data-tone="caution"] {
+  background: #f0cf18;
+}
+
+.dot[data-active="true"][data-tone="danger"] {
+  background: #d8292f;
+}
+
+.dot[data-active="true"][data-tone="unknown"] {
+  background: #8b929b;
+}
+
+.status {
+  margin: 18px 0 6px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.summary {
+  min-height: 38px;
+  margin: 0 0 14px;
+  color: #4b535d;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+button {
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 9px;
+  background: #20242a;
+  color: white;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 650;
+}
+
+button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+button:focus-visible {
+  outline: 3px solid #2872c7;
+  outline-offset: 2px;
+}
+
+.warning {
+  color: #8a4b00;
+  font-size: 12px;
+}
+
+.findings-section h2 {
+  margin: 18px 0 7px;
+  font-size: 13px;
+}
+
+#findings {
+  margin: 0;
+  padding-left: 19px;
+  color: #343a42;
+  font-size: 12px;
+}
+
+#findings li + li {
+  margin-top: 6px;
+}
+
+.privacy {
+  margin: 18px 0 0;
+  color: #646d77;
+  font-size: 11px;
+  line-height: 1.45;
+}

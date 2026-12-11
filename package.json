@@ -1,0 +1,24 @@
+{
+  "name": "nova-edge-extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Privacy-first Microsoft Edge extension companion for the NOVA scanner",
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "test": "node --test src/shared/*.test.ts"
+  },
+  "keywords": [
+    "edge-extension",
+    "phishing",
+    "security",
+    "nova"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "@types/chrome": "^0.3.10",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "NOVA — Message & Page Safety",
+  "version": "0.1.0",
+  "description": "Scan a page or selected message text with NOVA when you ask.",
+  "permissions": ["activeTab", "scripting", "contextMenus"],
+  "host_permissions": ["https://nova-scanner.onrender.com/*"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Scan with NOVA",
+    "default_popup": "popup.html"
+  }
+}

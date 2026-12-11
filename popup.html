@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NOVA Scanner</title>
+  </head>
+  <body>
+    <main class="panel">
+      <header class="header">
+        <div>
+          <p class="eyebrow">NOVA · EDGE EXTENSION</p>
+          <h1>Page check</h1>
+        </div>
+        <div class="status-pill" id="status-pill" role="img" aria-label="Not scanned">
+          <span class="dot" data-tone="safe"></span>
+          <span class="dot" data-tone="caution"></span>
+          <span class="dot" data-tone="danger"></span>
+        </div>
+      </header>
+      <p class="status" id="status" aria-live="polite">Not scanned</p>
+      <p class="summary" id="summary">Scan the current page when you choose. NOVA does not scan automatically.</p>
+      <button id="scan-page" type="button">Scan current page</button>
+      <p class="warning" id="warning" hidden></p>
+      <section class="findings-section" aria-label="Scan findings">
+        <h2>Findings</h2>
+        <ul id="findings">
+          <li>No scan yet.</li>
+        </ul>
+      </section>
+      <p class="privacy">The page address or selected text is sent to NOVA’s scanner only when you start a scan.</p>
+    </main>
+    <script type="module" src="/src/popup.ts"></script>
+  </body>
+</html>
