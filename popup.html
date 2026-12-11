@@ -10,7 +10,7 @@
       <header class="header">
         <div>
           <p class="eyebrow">NOVA · EDGE EXTENSION</p>
-          <h1>Page check</h1>
+          <h1>Safety check</h1>
         </div>
         <div class="status-pill" id="status-pill" role="img" aria-label="Not scanned">
           <span class="dot" data-tone="safe"></span>
@@ -28,7 +28,17 @@
           <li>No scan yet.</li>
         </ul>
       </section>
-      <p class="privacy">The page address or selected text is sent to NOVA’s scanner only when you start a scan.</p>
+      <p class="privacy">The current page address or selected text is sent only when scanned. Clicked destinations are checked before navigation.</p>
+      <section class="image-check" aria-labelledby="image-check-title">
+        <h2 id="image-check-title">AI image check</h2>
+        <p class="image-help">Choose a still image or saved video thumbnail. Video files are rejected; only the selected image is analyzed.</p>
+        <label class="file-picker" for="image-file">Choose an image</label>
+        <input id="image-file" type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" />
+        <img id="image-preview" alt="Selected image preview" hidden />
+        <button id="scan-image" type="button" disabled>Check image</button>
+        <p class="image-status" id="image-status" aria-live="polite">No image selected.</p>
+        <p class="model-note">Image pixels stay on this device. First use downloads about 57 MB of model weights from Hugging Face. This model was trained mainly on older AI images; its score is not a calibrated probability or proof.</p>
+      </section>
     </main>
     <script type="module" src="/src/popup.ts"></script>
   </body>

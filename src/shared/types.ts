@@ -17,9 +17,26 @@ export type ScanReply =
   | { ok: true; report: ScanReport; warning?: string }
   | { ok: false; error: string }
 
+export type ImageVerdict = 'likely-ai' | 'likely-real' | 'inconclusive'
+
+export type ImageScanResult = {
+  verdict: ImageVerdict
+  aiScore: number
+}
+
+export type ImageScanReply =
+  | { ok: true; result: ImageScanResult }
+  | { ok: false; error: string }
+
+export type LinkPreflightReply =
+  | { ok: true; report: ScanReport; blocked: boolean }
+  | { ok: false; error: string }
+
 export type RuntimeRequest =
   | { type: 'SCAN_ACTIVE_TAB' }
   | { type: 'SCAN_PAGE'; url: string }
+  | { type: 'SCAN_IMAGE'; dataUrl: string }
+  | { type: 'PREFLIGHT_LINK'; url: string }
 
 export type ExtensionEvent =
   | { type: 'SHOW_REPORT'; report: ScanReport }

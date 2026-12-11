@@ -2,6 +2,7 @@ import type { ScanReport, Severity } from './types.ts'
 
 const API_BASE_URL = 'https://nova-scanner.onrender.com'
 const MAX_MESSAGE_CHARS = 20_000
+const SCAN_TIMEOUT_MS = 30_000
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -48,7 +49,10 @@ function parseReport(value: unknown): ScanReport {
 }
 
 async function requestReport(path: string, init: RequestInit): Promise<ScanReport> {
-  const response = await fetch(`${API_BASE_URL}${path}`, init)
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    ...init,
+    signal: AbortSignal.timeout(SCAN_TIMEOUT_MS),
+  })
   const payload: unknown = await response.json()
 
   if (!response.ok) {

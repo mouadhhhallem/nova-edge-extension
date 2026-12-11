@@ -11,9 +11,11 @@
 }
 
 body {
-  width: 340px;
-  min-height: 360px;
+  width: 380px;
+  min-height: 560px;
+  max-height: 700px;
   margin: 0;
+  overflow-y: auto;
 }
 
 .panel {
@@ -134,4 +136,68 @@ button:focus-visible {
   color: #646d77;
   font-size: 11px;
   line-height: 1.45;
+}
+
+.image-check {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid #d5d9de;
+}
+
+.image-check h2 {
+  margin: 0 0 7px;
+  font-size: 15px;
+}
+
+.image-help,
+.model-note {
+  color: #555d67;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.file-picker {
+  display: block;
+  margin: 10px 0 6px;
+  color: #244f82;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 650;
+  text-decoration: underline;
+}
+
+#image-file {
+  width: 100%;
+  font: inherit;
+  font-size: 11px;
+}
+
+#image-preview {
+  display: block;
+  max-width: 100%;
+  max-height: 150px;
+  margin: 10px auto;
+  object-fit: contain;
+  border-radius: 8px;
+}
+
+#image-preview[hidden] {
+  display: none;
+}
+
+#scan-image {
+  margin-top: 8px;
+}
+
+.image-status {
+  min-height: 32px;
+  margin: 9px 0;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.model-note {
+  margin: 8px 0 0;
+  color: #6a4b1f;
 }
