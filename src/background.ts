@@ -392,6 +392,14 @@ async function refreshProtectionRules(): Promise<void> {
       .filter((rule) => rule.id >= PROTECTION_RULE_BASE && rule.id < PROTECTION_RULE_END)
       .map((rule) => rule.id)
 
+    // Drop stale host-wide blocks left on reputable platforms by older builds.
+    for (const rule of existing) {
+      if (rule.id >= PROTECTION_RULE_BASE) continue
+      if (rule.condition.requestDomains?.some((domain) => isReputablePlatform(domain))) {
+        removeRuleIds.push(rule.id)
+      }
+    }
+
     const addRules: chrome.declarativeNetRequest.Rule[] = []
 
     if (settings.adTrackerBlocking) {

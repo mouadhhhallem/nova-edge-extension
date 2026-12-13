@@ -9,14 +9,18 @@ const zipPath = path.join(root, 'nova-edge-extension.zip')
 
 if (existsSync(zipPath)) rmSync(zipPath)
 
-execFileSync(
-  'powershell.exe',
-  [
-    '-NoProfile',
-    '-Command',
-    `Compress-Archive -Path "${distDir}\\*" -DestinationPath "${zipPath}" -Force`,
-  ],
-  { stdio: 'inherit' },
-)
+if (process.platform === 'win32') {
+  execFileSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-Command',
+      `Compress-Archive -Path "${distDir}\\*" -DestinationPath "${zipPath}" -Force`,
+    ],
+    { stdio: 'inherit' },
+  )
+} else {
+  execFileSync('zip', ['-r', '-q', zipPath, '.'], { cwd: distDir, stdio: 'inherit' })
+}
 
 console.log(`Created ${zipPath}`)

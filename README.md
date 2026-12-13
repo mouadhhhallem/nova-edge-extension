@@ -18,6 +18,15 @@ A Microsoft Edge (Manifest V3) real-time security shield powered by NOVA's fast 
 
 ## Build & Load in Microsoft Edge
 
+### Install a release build (anyone)
+
+1. Open the latest GitHub release and download `nova-edge-extension.zip`.
+2. Unzip it to a folder you keep.
+3. Open `edge://extensions`, enable **Developer mode**, click **Load unpacked** and choose the unzipped folder.
+4. Pin NOVA from the toolbar. The first AI image scan downloads the local model from Hugging Face, so keep an internet connection for that first run.
+
+### Build it yourself
+
 ```bash
 npm ci
 npm run build
