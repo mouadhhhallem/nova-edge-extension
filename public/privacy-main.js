@@ -142,6 +142,67 @@
     } catch {
       // Ignore.
     }
+  // YouTube: strip ad placement data from the player response so the player
+  // never schedules pre-roll, mid-roll or feed ads.
+  try {
+    if (/(^|\.)youtube\.com$/i.test(location.hostname)) {
+      const stripAds = (value) => {
+        if (!value || typeof value !== 'object') return value
+        try {
+          delete value.adPlacements
+          delete value.adSlots
+          delete value.playerAds
+          if (value.playerResponse) stripAds(value.playerResponse)
+          if (value.playerConfig && typeof value.playerConfig === 'object') {
+            delete value.playerConfig.adConfig
+          }
+        } catch {
+          // Ignore.
+        }
+        return value
+      }
+
+      try {
+        let initial
+        Object.defineProperty(window, 'ytInitialPlayerResponse', {
+          configurable: true,
+          get: () => initial,
+          set: (value) => {
+            initial = stripAds(value)
+          },
+        })
+      } catch {
+        // Ignore.
+      }
+
+      try {
+        const originalFetch = window.fetch
+        window.fetch = function (input, init) {
+          const url =
+            typeof input === 'string'
+              ? input
+              : input instanceof Request
+                ? input.url
+                : String(input)
+          const promise = originalFetch.apply(this, arguments)
+          if (!url.includes('/youtubei/v1/player')) return promise
+          return promise.then(async (response) => {
+            try {
+              const data = stripAds(await response.clone().json())
+              return new Response(JSON.stringify(data), {
+                status: response.status,
+                statusText: response.statusText,
+                headers: response.headers,
+              })
+            } catch {
+              return response
+            }
+          })
+        }
+      } catch {
+        // Ignore.
+      }
+    }
   } catch {
     // Ignore.
   }

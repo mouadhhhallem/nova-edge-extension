@@ -242,6 +242,24 @@ function isLocalhost(hostname: string): boolean {
   return host === 'localhost' || host === '127.0.0.1' || host === '::1'
 }
 
+function isGenericCloudNoise(title: string): boolean {
+  return (
+    /^URLhaus reputation:/i.test(title) ||
+    /^One-time code field present/i.test(title) ||
+    /^Dynamic code evaluation/i.test(title) ||
+    /^Redirect chain:/i.test(title) ||
+    /^External reputation not verified/i.test(title) ||
+    /^No full external reputation API key/i.test(title) ||
+    /^Domain has no address records/i.test(title) ||
+    /brand impersonation/i.test(title) ||
+    /name used in the hostname/i.test(title)
+  )
+}
+
+function isReputableNoiseReport(report: ScanReport): boolean {
+  return report.findings.length > 0 && report.findings.every((finding) => isGenericCloudNoise(finding.title))
+}
+
 export async function scanUrlHybrid(rawUrl: string, settings: NovaSettings): Promise<ScanReport> {
   const localReport = analyzeUrlLocally(rawUrl, settings)
 
@@ -271,19 +289,16 @@ export async function scanUrlHybrid(rawUrl: string, settings: NovaSettings): Pro
   try {
     const cloudReport = await scanUrl(rawUrl)
     const merged = mergeReports(localReport, cloudReport)
-    // Well-known platforms should not turn yellow/gray from a cloud-only
-    // heuristic (brand-name matching, generic eval notices, no API key).
-    if (
-      isReputablePlatform(host) &&
-      localReport.severity === 'safe' &&
-      (merged.severity === 'suspicious' || merged.severity === 'unknown')
-    ) {
+    // Well-known platforms should not turn yellow/red from cloud-only
+    // heuristics (shared-host URLhaus history, brand matching, OTP fields,
+    // generic eval notices, missing third-party API keys).
+    if (isReputablePlatform(host) && localReport.severity === 'safe' && isReputableNoiseReport(merged)) {
       return {
         ...merged,
         severity: 'safe',
         verdict: localReport.verdict,
         summary: localReport.summary,
-        riskScore: Math.min(20, merged.riskScore ?? 0),
+        riskScore: 5,
       }
     }
     return merged
