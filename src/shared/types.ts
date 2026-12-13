@@ -125,6 +125,13 @@ export type RightClickMediaContext = {
   capturedAt: number
 }
 
+export type ImageVerdict = 'likely-ai' | 'likely-real' | 'inconclusive'
+
+export type ImageScanResult = {
+  verdict: ImageVerdict
+  aiScore: number
+}
+
 export type RuntimeRequest =
   | { type: 'SCAN_ACTIVE_TAB'; force?: boolean }
   | { type: 'SCAN_PAGE'; url: string; force?: boolean }
