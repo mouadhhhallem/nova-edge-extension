@@ -1,33 +1,35 @@
 # NOVA Edge Extension
 
-An early Microsoft Edge extension companion for NOVA. The first prototype provides:
+A Microsoft Edge (Manifest V3) real-time security shield powered by NOVA's fast local heuristic engine (`src/shared/local-analyzer.ts`, mirrored in `rust-engine/src/lib.rs` for WASM) and NOVA's cloud scanner API.
 
-- A floating, three-dot status pill that appears after the user activates the extension.
-- An explicit scan action for the current page URL.
-- A right-click **Scan selected text with NOVA** command.
-- A popup that explains findings from the latest scan in the current browser session.
+## Features
 
-The extension does not scan pages or inboxes automatically, does not store scan reports, and does not execute page scripts. A scan sends the selected text or current page URL to NOVA's hosted scanner API. Do not scan private or sensitive content unless you are comfortable sending it to that service.
+- **Top-center 60% translucent 3-dot pill:**
+  - **Green (left dot):** Safe site or message.
+  - **Yellow (middle dot):** Suspicious — pauses access with a caution overlay (allowable per session).
+  - **Red (right dot):** High-confidence threat — hard-blocks entry before the page loads.
+  - The pill is click-through by default so page controls underneath stay usable; rest the cursor on it for 1.5 seconds to make it clickable.
+- **Right-click `"Scan with NOVA"`:** Select any text/message on a page and scan it directly; the 3-dot pill updates immediately with the message verdict and findings.
+- **Webmail Inbox Dots:** Displays Green / Yellow / Red dots next to email rows in **Outlook**, **Gmail**, **Yahoo Mail**, and **Proton Mail** using fast on-device analysis, with click-to-inspect and deep-scan support.
+- **Link Hover Peek, Password Form Guard, and Download Guard:** Extra real-time protection layers configurable in **Settings**.
+- **Ad & tracker blocking and CryptoMiner blocker:** Removes common third-party ad/tracker endpoints and known browser-mining scripts.
+- **Cookie consent control:** Automatically declines cookie banners from common consent managers.
+- **Download protection:** Scans download links from the right-click menu, checks downloads with NOVA before they finish, and stops downloads you did not start yourself (with an "Allow once" notification).
 
-## Build and load in Edge
+## Build & Load in Microsoft Edge
 
 ```bash
 npm ci
 npm run build
+npm run package
 ```
 
-1. Open `edge://extensions`.
+1. Open `edge://extensions` in Microsoft Edge.
 2. Enable **Developer mode**.
-3. Select **Load unpacked** and choose the generated `dist/` folder.
-4. Open an ordinary web page, select the NOVA toolbar button, and choose **Scan this page**. Right-click selected text to scan that text.
+3. Click **Load unpacked** and select the `dist/` folder (or upload `nova-edge-extension.zip` to Microsoft Edge Add-ons).
 
-This prototype does not automatically add indicators to Gmail or Outlook messages and does not block navigation. Those require separate, explicitly granted provider permissions and additional validation.
+## Tests
 
-## Status meanings
-
-- **Green — No known threat detected:** the scan completed without indicators; this is not a guarantee of safety.
-- **Yellow — Caution:** NOVA found suspicious signals.
-- **Red — Threat:** NOVA found high-confidence threat indicators.
-- **Gray — Not scanned / unknown:** NOVA could not complete a scan.
-
-Color is always paired with readable status text.
+```bash
+npm test
+```

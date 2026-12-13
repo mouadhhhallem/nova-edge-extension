@@ -1,7 +1,18 @@
-import type { ScanReport, Severity } from './types.ts'
+import {
+  analyzeMessageLocally,
+  analyzeUrlLocally,
+  domainMatchesList,
+  isReputablePlatform,
+  normalizeDomain,
+  normalizePageUrl,
+} from './local-analyzer.ts'
+import { severityRank } from './severity.ts'
+import { saveUserVerdictOverride } from './storage.ts'
+import type { NovaSettings, ScanFinding, ScanReport, Severity } from './types.ts'
 
 const API_BASE_URL = 'https://nova-scanner.onrender.com'
 const MAX_MESSAGE_CHARS = 20_000
+const CLOUD_TIMEOUT_MS = 8_000
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -11,7 +22,67 @@ function isSeverity(value: unknown): value is Severity {
   return value === 'safe' || value === 'suspicious' || value === 'threat' || value === 'unknown'
 }
 
-function parseReport(value: unknown): ScanReport {
+function hasOnlyHostLevelUrlhausArtifact(
+  value: Record<string, unknown>,
+  findings: ScanFinding[],
+  targetUrl?: string,
+): boolean {
+  const engine = isRecord(value.engine) ? value.engine : null
+  const intel = engine && isRecord(engine.intel) ? engine.intel : null
+  const intelResults = intel && Array.isArray(intel.results) ? intel.results : []
+
+  // Check if URL-level URLhaus hit exists, or if Cloudflare Security DNS / OpenPhish / Phishing.Database flagged it.
+  const hasExactUrlHit = intelResults.some(
+    (r) => isRecord(r) && r.target === 'url' && (r.status === 'malicious' || r.status === 'suspicious' || Number(r.detections) > 0),
+  )
+  const hasOtherProviderHit = intelResults.some(
+    (r) =>
+      isRecord(r) &&
+      typeof r.provider === 'string' &&
+      r.provider !== 'URLhaus' &&
+      (r.status === 'malicious' || r.status === 'suspicious'),
+  )
+
+  if (hasExactUrlHit || hasOtherProviderHit) return false
+
+  // Check static layers from NOVA engine: if URL & Brand, Domain & DNS, Transport & TLS, and Page & Scripts are not threat/suspicious
+  const layers = engine && Array.isArray(engine.layers) ? engine.layers : []
+  const hasNonIntelDanger = layers.some(
+    (l) =>
+      isRecord(l) &&
+      typeof l.name === 'string' &&
+      l.name !== 'Threat Intel' &&
+      (l.status === 'threat' || l.status === 'suspicious'),
+  )
+  if (hasNonIntelDanger) return false
+
+  // Confirm findings only consist of host-level URLhaus noise + benign HTTP 404/unknown status
+  const meaningfulFindings = findings.filter(
+    (f) =>
+      !f.title.startsWith('URLhaus reputation:') &&
+      !f.title.startsWith('Website returned HTTP'),
+  )
+  if (meaningfulFindings.length > 0) return false
+
+  const hasHostUrlhaus =
+    findings.some((f) => f.title.startsWith('URLhaus reputation:')) ||
+    intelResults.some((r) => isRecord(r) && r.provider === 'URLhaus' && r.target === 'domain')
+
+  if (!hasHostUrlhaus) return false
+
+  if (targetUrl) {
+    try {
+      const host = normalizeDomain(new URL(targetUrl).hostname)
+      if (isReputablePlatform(host)) return true
+    } catch {
+      // Ignore parse error
+    }
+  }
+
+  return true
+}
+
+export function parseReport(value: unknown, targetUrl?: string): ScanReport {
   if (
     !isRecord(value) ||
     !isSeverity(value.severity) ||
@@ -39,16 +110,59 @@ function parseReport(value: unknown): ScanReport {
     }
   })
 
+  const engineObj = isRecord(value.engine) ? value.engine : null
+  const rawRiskScore =
+    typeof engineObj?.riskScore === 'number'
+      ? engineObj.riskScore
+      : typeof value.riskScore === 'number'
+        ? value.riskScore
+        : undefined
+
+  let severity: Severity = value.severity
+  let verdict = value.verdict
+  let summary = value.summary
+  let filteredFindings = findings
+  let riskScore = rawRiskScore
+
+  // Prevent false-positive Red blocks on GitHub, Google, Vercel, etc. caused by domain-wide URLhaus host history.
+  if (hasOnlyHostLevelUrlhausArtifact(value, findings, targetUrl)) {
+    let isTrustedPlatform = false
+    if (targetUrl) {
+      try {
+        isTrustedPlatform = isReputablePlatform(new URL(targetUrl).hostname)
+      } catch {
+        isTrustedPlatform = false
+      }
+    }
+
+    if (isTrustedPlatform) {
+      severity = 'safe'
+      verdict = 'Safe — Reputable platform'
+      summary = 'This specific URL is clean (ignored historical host-level URLhaus noise on a shared platform).'
+      filteredFindings = []
+      riskScore = 5
+    } else if (severity === 'threat') {
+      severity = 'suspicious'
+      verdict = 'Historical host warning (URL itself is clean)'
+      summary = 'This exact URL has 0 detections, though the root host has historical reports.'
+      riskScore = 35
+    }
+  }
+
   return {
-    severity: value.severity,
-    verdict: value.verdict,
-    summary: value.summary,
-    findings,
+    severity,
+    verdict,
+    summary,
+    findings: filteredFindings,
+    ...(typeof riskScore === 'number' ? { riskScore } : {}),
+    engine: 'cloud',
+    timestamp: typeof value.timestamp === 'string' ? value.timestamp : new Date().toISOString(),
   }
 }
 
-async function requestReport(path: string, init: RequestInit): Promise<ScanReport> {
-  const response = await fetch(`${API_BASE_URL}${path}`, init)
+async function requestReport(path: string, init: RequestInit, targetUrl?: string): Promise<ScanReport> {
+  const signal = typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(CLOUD_TIMEOUT_MS) : undefined
+  const response = await fetch(`${API_BASE_URL}${path}`, signal ? { ...init, signal } : init)
   const payload: unknown = await response.json()
 
   if (!response.ok) {
@@ -58,7 +172,7 @@ async function requestReport(path: string, init: RequestInit): Promise<ScanRepor
     )
   }
 
-  return parseReport(payload)
+  return parseReport(payload, targetUrl)
 }
 
 export async function scanUrl(rawUrl: string): Promise<ScanReport> {
@@ -73,11 +187,16 @@ export async function scanUrl(rawUrl: string): Promise<ScanReport> {
     throw new Error('NOVA can only scan public HTTP or HTTPS page addresses.')
   }
 
-  return requestReport('/api/scan/link', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ url: url.href }),
-  })
+  const report = await requestReport(
+    '/api/scan/link',
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url: url.href }),
+    },
+    url.href,
+  )
+  return { ...report, source: 'page', target: url.href }
 }
 
 export async function scanMessage(text: string): Promise<ScanReport> {
@@ -89,5 +208,126 @@ export async function scanMessage(text: string): Promise<ScanReport> {
   const body = new FormData()
   body.set('message', text)
 
-  return requestReport('/api/scan/message', { method: 'POST', body })
+  const report = await requestReport('/api/scan/message', { method: 'POST', body })
+  return { ...report, source: 'selection', target: text.slice(0, 120) }
+}
+
+function mergeReports(localReport: ScanReport, cloudReport: ScanReport): ScanReport {
+  const takeCloud = severityRank(cloudReport.severity) >= severityRank(localReport.severity)
+  const primary = takeCloud ? cloudReport : localReport
+  const secondary = takeCloud ? localReport : cloudReport
+
+  const seenTitles = new Set<string>()
+  const mergedFindings = [...primary.findings, ...secondary.findings].filter((f) => {
+    if (seenTitles.has(f.title)) return false
+    seenTitles.add(f.title)
+    return true
+  })
+
+  return {
+    ...primary,
+    findings: mergedFindings,
+    riskScore:
+      primary.severity === 'safe'
+        ? Math.min(20, Math.max(localReport.riskScore ?? 0, cloudReport.riskScore ?? 0))
+        : Math.max(localReport.riskScore ?? 0, cloudReport.riskScore ?? 0),
+    ...(localReport.source ? { source: localReport.source } : {}),
+    ...(localReport.target ? { target: localReport.target } : {}),
+    engine: 'hybrid',
+  }
+}
+
+function isLocalhost(hostname: string): boolean {
+  const host = normalizeDomain(hostname)
+  return host === 'localhost' || host === '127.0.0.1' || host === '::1'
+}
+
+export async function scanUrlHybrid(rawUrl: string, settings: NovaSettings): Promise<ScanReport> {
+  const localReport = analyzeUrlLocally(rawUrl, settings)
+
+  let url: URL
+  try {
+    url = new URL(rawUrl)
+  } catch {
+    return localReport
+  }
+
+  const host = normalizeDomain(url.hostname)
+  const cleanUrl = normalizePageUrl(url.href)
+
+  if (
+    !settings.cloudEnrichment ||
+    isLocalhost(host) ||
+    url.searchParams.has('nova_test') ||
+    settings.userOverrides?.[cleanUrl] ||
+    settings.allowedUrls?.includes(cleanUrl) ||
+    domainMatchesList(host, settings.allowlist) ||
+    domainMatchesList(host, settings.blocklist) ||
+    localReport.severity === 'threat'
+  ) {
+    return localReport
+  }
+
+  try {
+    const cloudReport = await scanUrl(rawUrl)
+    const merged = mergeReports(localReport, cloudReport)
+    // Well-known platforms should not turn yellow/gray from a cloud-only
+    // heuristic (brand-name matching, generic eval notices, no API key).
+    if (
+      isReputablePlatform(host) &&
+      localReport.severity === 'safe' &&
+      (merged.severity === 'suspicious' || merged.severity === 'unknown')
+    ) {
+      return {
+        ...merged,
+        severity: 'safe',
+        verdict: localReport.verdict,
+        summary: localReport.summary,
+        riskScore: Math.min(20, merged.riskScore ?? 0),
+      }
+    }
+    return merged
+  } catch {
+    return localReport
+  }
+}
+
+export async function scanMessageHybrid(text: string, settings: NovaSettings): Promise<ScanReport> {
+  const localReport = analyzeMessageLocally(text, { source: 'selection', settings })
+  if (!settings.cloudEnrichment) {
+    return localReport
+  }
+  try {
+    const cloudReport = await scanMessage(text)
+    return mergeReports(localReport, cloudReport)
+  } catch {
+    return localReport
+  }
+}
+
+export async function submitWrongVerdictReport(
+  rawUrl: string,
+  correctedSeverity: Severity,
+  reason: string,
+): Promise<NovaSettings> {
+  const updatedSettings = await saveUserVerdictOverride(rawUrl, correctedSeverity, reason)
+
+  try {
+    const signal = typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(3000) : undefined
+    await fetch(`${API_BASE_URL}/api/feedback`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        url: rawUrl,
+        correctedSeverity,
+        reason,
+        source: 'nova-edge-extension',
+      }),
+      ...(signal ? { signal } : {}),
+    })
+  } catch {
+    // Local override is already saved on this PC even if feedback endpoint is offline.
+  }
+
+  return updatedSettings
 }

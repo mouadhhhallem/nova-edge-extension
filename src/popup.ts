@@ -1,33 +1,28 @@
 import './popup.css'
 import { labelForSeverity, toneForSeverity } from './shared/severity.ts'
-import type { ScanReply, ScanReport } from './shared/types.ts'
+import type { NovaSettings, ScanReply, ScanReport, SettingsReply } from './shared/types.ts'
 
 const scanButton = document.querySelector<HTMLButtonElement>('#scan-page')
+const trustPageButton = document.querySelector<HTMLButtonElement>('#trust-page')
 const statusElement = document.querySelector<HTMLElement>('#status')
+const scoreBadge = document.querySelector<HTMLElement>('#score-badge')
 const summaryElement = document.querySelector<HTMLElement>('#summary')
 const findingsElement = document.querySelector<HTMLUListElement>('#findings')
 const warningElement = document.querySelector<HTMLElement>('#warning')
 const statusPill = document.querySelector<HTMLElement>('#status-pill')
 const dots = [...document.querySelectorAll<HTMLElement>('.dot')]
+const msgInput = document.querySelector<HTMLTextAreaElement>('#msg-input')
+const scanMsgButton = document.querySelector<HTMLButtonElement>('#scan-msg')
 
-function isScanReply(value: unknown): value is ScanReply {
-  if (typeof value !== 'object' || value === null || !('ok' in value)) return false
-  const reply = value as {
-    ok?: unknown
-    report?: { severity?: unknown; verdict?: unknown; summary?: unknown; findings?: unknown }
-    error?: unknown
-    warning?: unknown
-  }
-  if (reply.ok === false) return typeof reply.error === 'string'
-  return (
-    reply.ok === true &&
-    typeof reply.report?.severity === 'string' &&
-    typeof reply.report.verdict === 'string' &&
-    typeof reply.report.summary === 'string' &&
-    Array.isArray(reply.report.findings) &&
-    (reply.warning === undefined || typeof reply.warning === 'string')
-  )
-}
+const optAuto = document.querySelector<HTMLInputElement>('#opt-auto')
+const optMail = document.querySelector<HTMLInputElement>('#opt-mail')
+const optCloud = document.querySelector<HTMLInputElement>('#opt-cloud')
+const optAds = document.querySelector<HTMLInputElement>('#opt-ads')
+const opt3pc = document.querySelector<HTMLInputElement>('#opt-3pc')
+const optCookies = document.querySelector<HTMLInputElement>('#opt-cookies')
+const openOptionsBtn = document.querySelector<HTMLButtonElement>('#open-options')
+
+let activePageUrl = ''
 
 function setTone(tone: string | null, label: string): void {
   dots.forEach((dot) => {
@@ -38,14 +33,24 @@ function setTone(tone: string | null, label: string): void {
 
 function renderReport(report: ScanReport): void {
   if (!statusElement || !summaryElement || !findingsElement) return
-  statusElement.textContent = labelForSeverity(report.severity)
+  const tone = toneForSeverity(report.severity)
+  statusElement.textContent =
+    report.source === 'image' && report.aiImage ? report.aiImage.label : labelForSeverity(report.severity)
+  if (scoreBadge) {
+    scoreBadge.textContent =
+      report.source === 'image' && report.aiImage
+        ? `AI ${report.aiImage.aiProbability}%`
+        : typeof report.riskScore === 'number'
+          ? `${report.riskScore}/100`
+          : report.verdict
+  }
   summaryElement.textContent = report.summary
-  setTone(toneForSeverity(report.severity), labelForSeverity(report.severity))
+  setTone(tone, labelForSeverity(report.severity))
   findingsElement.replaceChildren()
 
   if (report.findings.length === 0) {
     const item = document.createElement('li')
-    item.textContent = 'No wording or link indicators were found.'
+    item.textContent = 'No threat indicators found.'
     findingsElement.append(item)
     return
   }
@@ -60,23 +65,48 @@ function renderReport(report: ScanReport): void {
 function renderError(message: string): void {
   if (!statusElement || !summaryElement || !findingsElement) return
   statusElement.textContent = 'Scan unavailable'
+  if (scoreBadge) scoreBadge.textContent = '–'
   summaryElement.textContent = message
   setTone('unknown', 'Scan unavailable')
   findingsElement.replaceChildren()
 }
 
-scanButton?.addEventListener('click', async () => {
-  if (!scanButton || !statusElement || !summaryElement) return
-  scanButton.disabled = true
-  statusElement.textContent = 'Scanning…'
-  summaryElement.textContent = 'NOVA is checking the current page. This can take a moment.'
-  warningElement && (warningElement.hidden = true)
-  setTone(null, 'Scanning')
-
+async function initPopup(): Promise<void> {
   try {
-    const rawReply: unknown = await chrome.runtime.sendMessage({ type: 'SCAN_ACTIVE_TAB' })
-    if (!isScanReply(rawReply)) throw new Error('NOVA returned an invalid scan response.')
-    const reply = rawReply
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+    if (tab?.url && (tab.url.startsWith('http://') || tab.url.startsWith('https://'))) {
+      activePageUrl = tab.url
+    }
+    if (trustPageButton && !activePageUrl) trustPageButton.disabled = true
+
+    const settingsReply = (await chrome.runtime.sendMessage({ type: 'GET_SETTINGS' })) as SettingsReply
+    if (settingsReply?.ok) {
+      if (optAuto) optAuto.checked = settingsReply.settings.autoScanPages
+      if (optMail) optMail.checked = settingsReply.settings.webmailDots
+      if (optCloud) optCloud.checked = settingsReply.settings.cloudEnrichment
+      if (optAds) optAds.checked = settingsReply.settings.adTrackerBlocking
+      if (opt3pc) opt3pc.checked = settingsReply.settings.blockThirdPartyCookies
+      if (optCookies) optCookies.checked = settingsReply.settings.cookieConsentControl
+    }
+
+    const tabReply = (await chrome.runtime.sendMessage({ type: 'GET_TAB_REPORT' })) as ScanReply
+    if (tabReply?.ok) {
+      renderReport(tabReply.report)
+    } else if (tabReply && !tabReply.ok) {
+      renderError(tabReply.error)
+    }
+  } catch (error) {
+    renderError(error instanceof Error ? error.message : 'NOVA could not read the active tab.')
+  }
+}
+
+scanButton?.addEventListener('click', async () => {
+  if (!scanButton) return
+  scanButton.disabled = true
+  setTone(null, 'Scanning')
+  if (statusElement) statusElement.textContent = 'Scanning…'
+  try {
+    const reply = (await chrome.runtime.sendMessage({ type: 'SCAN_ACTIVE_TAB', force: true })) as ScanReply
     if (!reply.ok) throw new Error(reply.error)
     renderReport(reply.report)
     if (reply.warning && warningElement) {
@@ -89,3 +119,54 @@ scanButton?.addEventListener('click', async () => {
     scanButton.disabled = false
   }
 })
+
+trustPageButton?.addEventListener('click', async () => {
+  if (!activePageUrl) return
+  try {
+    await chrome.runtime.sendMessage({ type: 'TRUST_PAGE_URL', url: activePageUrl })
+    const reply = (await chrome.runtime.sendMessage({ type: 'GET_TAB_REPORT' })) as ScanReply
+    if (reply.ok) renderReport(reply.report)
+  } catch (error) {
+    renderError(error instanceof Error ? error.message : 'NOVA could not allow this link.')
+  }
+})
+
+scanMsgButton?.addEventListener('click', async () => {
+  const text = msgInput?.value.trim() || ''
+  if (!text) return
+  if (scanMsgButton) scanMsgButton.disabled = true
+  setTone(null, 'Scanning message')
+  try {
+    const reply = (await chrome.runtime.sendMessage({ type: 'SCAN_SELECTION', text, deep: true })) as ScanReply
+    if (!reply.ok) throw new Error(reply.error)
+    renderReport(reply.report)
+  } catch (error) {
+    renderError(error instanceof Error ? error.message : 'Could not scan message.')
+  } finally {
+    if (scanMsgButton) scanMsgButton.disabled = false
+  }
+})
+
+async function pushSetting(patch: Partial<NovaSettings>): Promise<void> {
+  try {
+    await chrome.runtime.sendMessage({ type: 'UPDATE_SETTINGS', patch })
+  } catch (error) {
+    console.warn('NOVA setting could not be saved:', error)
+  }
+}
+
+optAuto?.addEventListener('change', () => void pushSetting({ autoScanPages: optAuto.checked }))
+optMail?.addEventListener('change', () => void pushSetting({ webmailDots: optMail.checked }))
+optCloud?.addEventListener('change', () => void pushSetting({ cloudEnrichment: optCloud.checked }))
+optAds?.addEventListener('change', () => void pushSetting({ adTrackerBlocking: optAds.checked }))
+opt3pc?.addEventListener('change', () => void pushSetting({ blockThirdPartyCookies: opt3pc.checked }))
+optCookies?.addEventListener('change', () => void pushSetting({ cookieConsentControl: optCookies.checked }))
+openOptionsBtn?.addEventListener('click', () => {
+  try {
+    void chrome.runtime.openOptionsPage()
+  } catch (error) {
+    console.warn('NOVA options page could not be opened:', error)
+  }
+})
+
+void initPopup()

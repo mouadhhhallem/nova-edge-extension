@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NOVA Edge Extension — Live Test Playground</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 68px 24px 40px;
+        background: #0d1117;
+        color: #e6edf3;
+        font-family: "Segoe UI", system-ui, sans-serif;
+      }
+      .wrap { max-width: 900px; margin: 0 auto; display: grid; gap: 20px; }
+      .card {
+        background: #161b22;
+        border: 1px solid #30363d;
+        border-radius: 14px;
+        padding: 20px;
+      }
+      h1, h2 { margin-top: 0; }
+      .btn-row { display: flex; flex-wrap: wrap; gap: 10px; }
+      a.btn {
+        display: inline-block;
+        padding: 9px 14px;
+        border-radius: 8px;
+        text-decoration: none;
+        font-weight: 700;
+        font-size: 13px;
+        color: #ffffff;
+      }
+      .btn-green { background: #22863a; }
+      .btn-yellow { background: #b08800; }
+      .btn-red { background: #cf222e; }
+      .quote {
+        padding: 12px 14px;
+        border-radius: 10px;
+        background: #0d1117;
+        border: 1px solid #30363d;
+        margin-bottom: 10px;
+        user-select: text;
+        line-height: 1.5;
+      }
+      .mail-list { display: grid; gap: 8px; }
+      .mail-row {
+        display: grid;
+        grid-template-columns: 220px 1fr;
+        gap: 12px;
+        align-items: center;
+        padding: 10px 12px;
+        border-radius: 8px;
+        background: #0d1117;
+        border: 1px solid #262c36;
+      }
+      .sender { font-weight: 700; display: flex; align-items: center; }
+      .subject { color: #c9d1d9; }
+      .links a { color: #58a6ff; margin-right: 16px; }
+      .media-grid { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
+      canvas { border-radius: 10px; border: 1px solid #30363d; }
+    </style>
+  </head>
+  <body>
+    <main class="wrap">
+      <section class="card">
+        <h1>NOVA Threat Shield — Interactive Playground</h1>
+        <p>Hold your mouse over the top <strong>3-dot pill for 2.5 seconds</strong> to click through it. Click the pill anytime to open the inspector or report a wrong verdict.</p>
+        <div class="btn-row">
+          <a class="btn btn-green" href="?nova_test=green">Test Green (Safe)</a>
+          <a class="btn btn-yellow" href="?nova_test=yellow">Test Yellow (Caution Block)</a>
+          <a class="btn btn-red" href="?nova_test=red">Test Red (Hard Block)</a>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>1. Right-Click "Scan with NOVA" (Selected Text)</h2>
+        <div class="quote">
+          <strong>Safe message:</strong> Hey team, the sprint review slides are ready for tomorrow at 10 AM. Let me know if anything needs edits.
+        </div>
+        <div class="quote">
+          <strong>Spam / Promo message:</strong> Last chance to catch the sale of the year — 30% off for the next 48 hours only!
+        </div>
+        <div class="quote">
+          <strong>Scam / Threat message:</strong> Congratulations! Claim your MetaMask airdrop now by entering your 12-word seed phrase at https://metamask-airdrop.xyz/claim
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>2. Right-Click "Scan Image / Frame with NOVA (AI Check)"</h2>
+        <p>Right-click the synthetic canvas or sample thumbnail below and choose <strong>Scan Image / Frame with NOVA (AI Check)</strong>.</p>
+        <div class="media-grid">
+          <canvas id="demo-canvas" width="256" height="256"></canvas>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>3. Webmail Inbox Dots (Spam, Phishing &amp; Safe)</h2>
+        <div class="mail-list">
+          <div
+            class="mail-row"
+            data-nova-mail-row
+            data-sender="GitHub <notifications@github.com>"
+            data-subject="[nova-edge-extension] Build workflow passed"
+            data-snippet="All checks passed on main."
+          >
+            <span class="sender" data-nova-mail-anchor>GitHub</span>
+            <span class="subject">[nova-edge-extension] Build workflow passed — All checks passed on main.</span>
+          </div>
+          <div
+            class="mail-row"
+            data-nova-mail-row
+            data-spam="true"
+            data-sender="George at Metasteps <hello@metasteps.com>"
+            data-subject="Cyber Monday: $9.90 a month — 30% off for the next 48 hours only."
+            data-snippet="Last chance to catch the sale of the year."
+          >
+            <span class="sender" data-nova-mail-anchor>George at Metasteps</span>
+            <span class="subject">Cyber Monday: $9.90 a month — 30% off for the next 48 hours only.</span>
+          </div>
+          <div
+            class="mail-row"
+            data-nova-mail-row
+            data-sender="PayPal Security <support@paypa1-verify.xyz>"
+            data-subject="Account suspended — confirm your password now"
+            data-snippet="Visit https://paypa1-verify.xyz/login immediately to unlock."
+          >
+            <span class="sender" data-nova-mail-anchor>PayPal Security</span>
+            <span class="subject">Account suspended — confirm your password at https://paypa1-verify.xyz/login</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card links">
+        <h2>4. Link Hover Peek</h2>
+        <a href="https://github.com/mouadhhhallem/nova/deployments/github-pages">GitHub Deployments (Safe)</a>
+        <a href="https://bit.ly/demo-short-link">Shortened bit.ly Link</a>
+        <a href="https://paypa1-verify.xyz/login">Phishing Lookalike Link</a>
+      </section>
+    </main>
+    <script>
+      const c = document.getElementById('demo-canvas');
+      const ctx = c.getContext('2d');
+      const g = ctx.createLinearGradient(0, 0, 256, 256);
+      g.addColorStop(0, '#ff007f');
+      g.addColorStop(0.5, '#00e5ff');
+      g.addColorStop(1, '#220066');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 256, 256);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 20px sans-serif';
+      ctx.fillText('Right-click -> AI Scan', 22, 134);
+    </script>
+  </body>
+</html>

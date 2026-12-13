@@ -1,16 +1,86 @@
 {
   "manifest_version": 3,
-  "name": "NOVA — Message & Page Safety",
-  "version": "0.1.0",
-  "description": "Scan a page or selected message text with NOVA when you ask.",
-  "permissions": ["activeTab", "scripting", "contextMenus"],
-  "host_permissions": ["https://nova-scanner.onrender.com/*"],
+  "name": "NOVA — Real-Time Threat & Message Shield",
+  "version": "0.3.8",
+  "description": "Real-time 3-dot threat shield, pre-load site blocking, webmail spam/phishing dots, and neural AI image & frame detection.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": [
+    "activeTab",
+    "tabs",
+    "scripting",
+    "contextMenus",
+    "storage",
+    "webNavigation",
+    "declarativeNetRequest",
+    "offscreen",
+    "downloads",
+    "notifications"
+  ],
+  "host_permissions": [
+    "https://nova-scanner.onrender.com/*",
+    "https://huggingface.co/*",
+    "https://*.hf.co/*",
+    "http://*/*",
+    "https://*/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"
+  },
   "background": {
     "service_worker": "background.js",
     "type": "module"
   },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["privacy-main.js"],
+      "run_at": "document_start",
+      "all_frames": false,
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://mail.google.com/*",
+        "https://outlook.live.com/*",
+        "https://outlook.office.com/*",
+        "https://outlook.office365.com/*",
+        "https://mail.yahoo.com/*",
+        "https://mail.proton.me/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
+      "js": ["webmail.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["blocked.html", "blocked.js", "assets/*"],
+      "matches": ["http://*/*", "https://*/*"]
+    }
+  ],
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
   "action": {
-    "default_title": "Scan with NOVA",
-    "default_popup": "popup.html"
+    "default_title": "NOVA Threat Shield",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
   }
 }

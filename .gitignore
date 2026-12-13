@@ -1,5 +1,7 @@
 node_modules/
 dist/
+nova-edge-extension.zip
+rust-engine/target/
 *.log
 .env
 .DS_Store

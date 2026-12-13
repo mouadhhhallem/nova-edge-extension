@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Blocked by NOVA Threat Shield</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 72px 20px 32px;
+        background: radial-gradient(circle at top, #3b0d12 0%, #12080a 55%, #090b10 100%);
+        color: #f8fafc;
+      }
+      .pill {
+        position: fixed;
+        top: 12px;
+        left: 50%;
+        transform: translateX(-50%);
+        display: inline-flex;
+        align-items: center;
+        gap: 12px;
+        height: 32px;
+        padding: 0 14px;
+        border-radius: 999px;
+        border: 1px solid rgba(255, 255, 255, 0.45);
+        background: rgba(214, 218, 224, 0.60);
+        backdrop-filter: blur(12px);
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+      }
+      .dot {
+        width: 15px;
+        height: 15px;
+        border-radius: 50%;
+        border: 1.5px solid rgba(20, 24, 30, 0.72);
+        background: #ffffff;
+      }
+      .dot.red {
+        background: #d62828;
+        box-shadow: 0 0 10px rgba(214, 40, 40, 0.85);
+      }
+      .card {
+        width: min(580px, 100%);
+        border-radius: 20px;
+        padding: 28px;
+        background: rgba(20, 24, 32, 0.92);
+        border: 2px solid #d62828;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      }
+      .eyebrow {
+        margin: 0 0 8px;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: #ff6b6b;
+      }
+      h1 { margin: 0 0 10px; font-size: 26px; line-height: 1.2; }
+      .url-box {
+        margin: 0 0 14px;
+        padding: 10px 12px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+        font-size: 12px;
+        color: #cbd5e1;
+        word-break: break-all;
+      }
+      .summary { margin: 0 0 14px; color: #e2e8f0; line-height: 1.55; font-size: 14px; }
+      .findings { margin: 0 0 22px; padding-left: 20px; color: #fecaca; font-size: 13px; }
+      .findings li + li { margin-top: 6px; }
+      .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+      .btn-safe {
+        border: 0;
+        border-radius: 10px;
+        padding: 11px 18px;
+        background: #ffffff;
+        color: #0f172a;
+        font-size: 14px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .btn-safe:hover { background: #e2e8f0; }
+      .btn-secondary {
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        border-radius: 10px;
+        padding: 10px 14px;
+        background: transparent;
+        color: #cbd5e1;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .btn-secondary:hover { background: rgba(255, 255, 255, 0.08); }
+      .report-form {
+        margin-top: 16px;
+        padding: 14px;
+        border-radius: 12px;
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        display: grid;
+        gap: 8px;
+      }
+      .report-form[hidden] { display: none; }
+      .report-form input {
+        padding: 8px 10px;
+        border-radius: 8px;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        background: #0f172a;
+        color: #f8fafc;
+        font-size: 13px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="pill" role="img" aria-label="NOVA Threat Shield: Red — Access blocked">
+      <span class="dot"></span>
+      <span class="dot"></span>
+      <span class="dot red"></span>
+    </div>
+    <main class="card">
+      <p class="eyebrow">NOVA Threat Shield · Red Alert</p>
+      <h1 id="verdict">Dangerous site blocked</h1>
+      <p class="url-box" id="blocked-url">Unknown URL</p>
+      <p class="summary" id="summary">NOVA blocked entry to protect you from phishing, scams, or malicious downloads.</p>
+      <ul class="findings" id="findings"></ul>
+      <div class="actions">
+        <button class="btn-safe" id="go-back" type="button">Return to safety</button>
+        <button class="btn-secondary" id="allow-link" type="button">Allow this link only (my PC)</button>
+        <button class="btn-secondary" id="report-wrong" type="button">Report wrong verdict</button>
+        <button class="btn-secondary" id="open-settings" type="button">Settings</button>
+      </div>
+      <div class="report-form" id="report-form" hidden>
+        <strong>Report false positive &amp; allow this link on my PC</strong>
+        <input id="report-reason" type="text" placeholder="Why is this link safe? (optional)" />
+        <div class="actions">
+          <button class="btn-safe" id="submit-report" type="button">Submit &amp; open page</button>
+          <button class="btn-secondary" id="cancel-report" type="button">Cancel</button>
+        </div>
+      </div>
+    </main>
+    <script type="module" src="/src/blocked.ts"></script>
+  </body>
+</html>

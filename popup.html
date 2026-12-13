@@ -3,14 +3,22 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>NOVA Scanner</title>
+    <title>NOVA Threat Shield</title>
   </head>
   <body>
     <main class="panel">
       <header class="header">
-        <div>
-          <p class="eyebrow">NOVA · EDGE EXTENSION</p>
-          <h1>Page check</h1>
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3l7 3v5c0 4.4-2.9 8.4-7 9.6C7.9 19.4 5 15.4 5 11V6l7-3z" />
+              <path d="M9.2 12.1l2 2 3.6-4" />
+            </svg>
+          </span>
+          <div>
+            <p class="eyebrow">NOVA · EDGE SHIELD</p>
+            <h1>Threat Shield</h1>
+          </div>
         </div>
         <div class="status-pill" id="status-pill" role="img" aria-label="Not scanned">
           <span class="dot" data-tone="safe"></span>
@@ -18,17 +26,70 @@
           <span class="dot" data-tone="danger"></span>
         </div>
       </header>
-      <p class="status" id="status" aria-live="polite">Not scanned</p>
-      <p class="summary" id="summary">Scan the current page when you choose. NOVA does not scan automatically.</p>
-      <button id="scan-page" type="button">Scan current page</button>
-      <p class="warning" id="warning" hidden></p>
-      <section class="findings-section" aria-label="Scan findings">
+
+      <section class="card status-card">
+        <div class="status-row">
+          <p class="status" id="status" aria-live="polite">Checking page…</p>
+          <span class="score-badge" id="score-badge">–</span>
+        </div>
+        <p class="summary" id="summary">NOVA automatically checks pages and updates the 3-dot pill.</p>
+
+        <div class="btn-row">
+          <button id="scan-page" type="button">Rescan page</button>
+          <button id="trust-page" class="btn-secondary" type="button">Allow link (this PC)</button>
+        </div>
+        <p class="warning" id="warning" hidden></p>
+      </section>
+
+      <section class="card findings-section" aria-label="Scan findings">
         <h2>Findings</h2>
         <ul id="findings">
-          <li>No scan yet.</li>
+          <li>Scanning active tab…</li>
         </ul>
       </section>
-      <p class="privacy">The page address or selected text is sent to NOVA’s scanner only when you start a scan.</p>
+
+      <section class="card quick-msg">
+        <h2>Quick message scan</h2>
+        <textarea id="msg-input" rows="3" placeholder="Paste any suspicious SMS, email, or link here…"></textarea>
+        <button id="scan-msg" class="btn-secondary" type="button">Scan message with NOVA</button>
+      </section>
+
+      <section class="card toggles">
+        <label class="toggle">
+          <input type="checkbox" id="opt-auto" />
+          <span class="switch" aria-hidden="true"></span>
+          <span>Auto-protect pages</span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="opt-mail" />
+          <span class="switch" aria-hidden="true"></span>
+          <span>Gmail / Outlook dots</span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="opt-cloud" />
+          <span class="switch" aria-hidden="true"></span>
+          <span>NOVA Cloud enrichment</span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="opt-ads" />
+          <span class="switch" aria-hidden="true"></span>
+          <span>Ad &amp; tracker blocking</span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="opt-3pc" />
+          <span class="switch" aria-hidden="true"></span>
+          <span>Block 3rd-party cookies</span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="opt-cookies" />
+          <span class="switch" aria-hidden="true"></span>
+          <span>Cookie consent control</span>
+        </label>
+      </section>
+
+      <footer class="footer">
+        <button id="open-options" class="link-btn" type="button">All settings, allowed links &amp; reports</button>
+      </footer>
     </main>
     <script type="module" src="/src/popup.ts"></script>
   </body>

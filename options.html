@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NOVA Shield Settings</title>
+    <style>
+      :root {
+        color: #161b22;
+        background: #f3f5f8;
+        font-family: "Segoe UI", system-ui, sans-serif;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; padding: 32px 20px; }
+      .wrap {
+        max-width: 780px;
+        margin: 0 auto;
+        background: #ffffff;
+        border: 1px solid #d8dee6;
+        border-radius: 16px;
+        padding: 28px;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.06);
+      }
+      h1 { margin: 0 0 6px; font-size: 24px; }
+      .sub { margin: 0 0 22px; color: #57606a; font-size: 14px; }
+      .grid { display: grid; gap: 12px; margin-bottom: 24px; }
+      .card {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 12px 14px;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+      }
+      .card strong { display: block; font-size: 14px; }
+      .card span { font-size: 12px; color: #57606a; }
+      .lists { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+      textarea {
+        width: 100%;
+        min-height: 110px;
+        padding: 10px;
+        border: 1px solid #d0d7de;
+        border-radius: 10px;
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 12px;
+      }
+      .overrides-box {
+        padding: 12px 14px;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        background: #f8fafc;
+        font-size: 12px;
+      }
+      .save-row {
+        margin-top: 20px;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      button {
+        border: 0;
+        border-radius: 10px;
+        padding: 10px 18px;
+        background: #1f2328;
+        color: #ffffff;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .btn-clear {
+        background: #ffffff;
+        color: #1f2328;
+        border: 1px solid #d0d7de;
+        padding: 6px 10px;
+        font-size: 12px;
+      }
+      .saved { color: #1a7f37; font-size: 13px; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <main class="wrap">
+      <h1>NOVA Threat Shield Settings (Saved on This PC Only)</h1>
+      <p class="sub">All allowlists, per-page permissions, and verdict corrections stay locally on your PC.</p>
+
+      <div class="grid">
+        <label class="card">
+          <div>
+            <strong>Auto-scan pages &amp; show floating 3-dot pill</strong>
+            <span>Evaluates every HTTP/HTTPS site immediately on navigation.</span>
+          </div>
+          <input type="checkbox" id="autoScanPages" />
+        </label>
+        <label class="card">
+          <div>
+            <strong>Yellow Caution Block (Suspicious pages)</strong>
+            <span>Shows a NOVA warning overlay with a per-page allow option.</span>
+          </div>
+          <input type="checkbox" id="blockSuspicious" />
+        </label>
+        <label class="card">
+          <div>
+            <strong>Red Hard Block (Dangerous pages)</strong>
+            <span>Blocks access before the page can load.</span>
+          </div>
+          <input type="checkbox" id="blockThreat" />
+        </label>
+        <label class="card">
+          <div>
+            <strong>Webmail Safety Dots (Gmail, Outlook, Yahoo, Proton)</strong>
+            <span>Displays Green / Yellow / Red indicators beside inbox &amp; spam messages.</span>
+          </div>
+          <input type="checkbox" id="webmailDots" />
+        </label>
+        <label class="card">
+          <div>
+            <strong>Link Hover Peek</strong>
+            <span>Shows risk tooltips when hovering shortened or suspicious links.</span>
+          </div>
+          <input type="checkbox" id="linkHoverPeek" />
+        </label>
+        <label class="card">
+          <div>
+            <strong>Download Guard</strong>
+            <span>Alerts on dangerous executable or double-extension downloads.</span>
+          </div>
+          <input type="checkbox" id="downloadGuard" />
+        </label>
+        <label class="card">
+          <div>
+            <strong>Ad &amp; tracker blocking</strong>
+            <span>Removes third-party ads and trackers on every site.</span>
+          </div>
+          <input type="checkbox" id="adTrackerBlocking" />
+        </label>
+        <label class="card">
+          <div>
+            <strong>CryptoMiner blocker</strong>
+            <span>Stops hidden browser miners from stealing your CPU.</span>
+          </div>
+          <input type="checkbox" id="minerBlocking" />
+        </label>
+        <label class="card">
+          <div>
+            <strong>Cookie consent control</strong>
+            <span>Automatically declines cookie banners where possible.</span>
+          </div>
+          <input type="checkbox" id="cookieConsentControl" />
+        </label>
+        <label class="card">
+          <div>
+            <strong>Scan downloads with NOVA</strong>
+            <span>Checks download links before the file is saved.</span>
+          </div>
+          <input type="checkbox" id="scanDownloads" />
+        </label>
+        <label class="card">
+          <div>
+            <strong>Block automatic downloads</strong>
+            <span>Stops downloads that you did not click or authorise yourself.</span>
+          </div>
+          <input type="checkbox" id="blockAutoDownloads" />
+        </label>
+        <label class="card">
+          <div>
+            <strong>Block third-party cookies</strong>
+            <span>Strips cookies and Set-Cookie headers from cross-site requests, even after "Accept all".</span>
+          </div>
+          <input type="checkbox" id="blockThirdPartyCookies" />
+        </label>
+        <label class="card">
+          <div>
+            <strong>Bypass anti-adblock walls</strong>
+            <span>Hides "disable your adblocker" overlays and restores the page.</span>
+          </div>
+          <input type="checkbox" id="antiAdblockBypass" />
+        </label>
+        <label class="card">
+          <div>
+            <strong>AI image &amp; video-frame checking</strong>
+            <span>Runs the local AI forensics when you scan an image or frame.</span>
+          </div>
+          <input type="checkbox" id="aiImageCheck" />
+        </label>
+        <label class="card">
+          <div>
+            <strong>NOVA Cloud Enrichment</strong>
+            <span>Combine fast local detection with NOVA threat intelligence API. Turn off for 100% offline local mode.</span>
+          </div>
+          <input type="checkbox" id="cloudEnrichment" />
+        </label>
+      </div>
+
+      <div class="lists">
+        <div>
+          <h3>Allowed specific pages/links (this PC)</h3>
+          <textarea id="allowedUrls" placeholder="https://example.com/specific-page"></textarea>
+        </div>
+        <div>
+          <h3>Blocked domains (this PC)</h3>
+          <textarea id="blocklist" placeholder="scam-site.xyz"></textarea>
+        </div>
+      </div>
+
+      <div class="lists">
+        <div>
+          <h3>Trusted full domains (optional, this PC)</h3>
+          <textarea id="allowlist" placeholder="intranet.company.com"></textarea>
+        </div>
+        <div class="overrides-box">
+          <h3>Your Wrong-Verdict Reports &amp; Corrections (this PC)</h3>
+          <ul id="overrides-list"></ul>
+          <button class="btn-clear" id="clear-overrides" type="button">Clear corrections</button>
+        </div>
+      </div>
+
+      <div class="save-row">
+        <button id="save-btn" type="button">Save settings</button>
+        <span class="saved" id="saved-msg" hidden>Settings saved on this PC!</span>
+      </div>
+    </main>
+    <script type="module" src="/src/options.ts"></script>
+  </body>
+</html>
