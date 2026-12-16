@@ -8,7 +8,8 @@
     "build": "tsc --noEmit && vite build && node scripts/build-contents.mjs && node scripts/copy-ort.mjs",
     "package": "npm run build && node scripts/package-zip.mjs",
     "demo": "node scripts/serve-demo.mjs",
-    "test": "node --test src/shared/*.test.ts"
+    "test": "node --test src/shared/*.test.ts",
+    "test:browser": "node scripts/verify-browser.mjs"
   },
   "keywords": [
     "edge-extension",
@@ -21,7 +22,10 @@
   "license": "MIT",
   "devDependencies": {
     "@types/chrome": "^0.3.10",
+    "@types/jsdom": "^30.0.0",
     "@types/node": "^26.6.12",
+    "jsdom": "^31.3.0",
+    "playwright-core": "^1.66.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.2"
   },

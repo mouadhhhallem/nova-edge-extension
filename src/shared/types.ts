@@ -42,6 +42,7 @@ export type ScanReport = {
   engine?: ScanEngineMode
   timestamp?: string
   aiImage?: AiImageReport
+  confirmedThreat?: boolean
 }
 
 export type DomScanSignals = {
@@ -54,6 +55,8 @@ export type DomScanSignals = {
   externalScriptDomains: number
   deceptiveDownloadCount: number
   walletDrainerMatches: string[]
+  scamActionContext?: boolean
+  walletSecretInput?: boolean
 }
 
 export type UserVerdictOverride = {
@@ -71,6 +74,7 @@ export type NovaSettings = {
   linkHoverPeek: boolean
   downloadGuard: boolean
   adTrackerBlocking: boolean
+  popupBlocking: boolean
   minerBlocking: boolean
   cookieConsentControl: boolean
   blockAutoDownloads: boolean
@@ -93,6 +97,7 @@ export const DEFAULT_SETTINGS: NovaSettings = {
   linkHoverPeek: true,
   downloadGuard: true,
   adTrackerBlocking: true,
+  popupBlocking: true,
   minerBlocking: true,
   cookieConsentControl: true,
   blockAutoDownloads: true,

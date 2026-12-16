@@ -244,7 +244,6 @@ async function initNovaWebmailDots(): Promise<void> {
         report = analyzeMessageLocally(`${data.subject}\n${data.snippet}`, {
           senderText: data.sender,
           source: 'email',
-          isSpamFolder: data.isSpamFolder,
           settings,
         })
         reportCache.set(data.key, report)
@@ -254,7 +253,7 @@ async function initNovaWebmailDots(): Promise<void> {
       dot.type = 'button'
       dot.className = 'nova-mail-dot'
       dot.dataset.severity = report.severity
-      dot.title = `NOVA: ${report.verdict} (${report.riskScore ?? 0}/100) — Click for details`
+      dot.title = `NOVA scanned this message: ${report.verdict} (${report.riskScore ?? 0}/100) — Click for details`
       dot.setAttribute('aria-label', `NOVA email safety: ${report.verdict}`)
       dot.style.cssText = [
         'display:inline-flex',

@@ -1,6 +1,8 @@
-import { analyzeUrlLocally, isReputablePlatform } from './shared/local-analyzer.ts'
+import { analyzeUrlLocally, domainMatchesList, isReputablePlatform, normalizePageUrl } from './shared/local-analyzer.ts'
 import { labelForSeverity, toneForSeverity } from './shared/severity.ts'
 import { loadSettings } from './shared/storage.ts'
+import { getScamActionContext, isAdblockWall, observeCookieConsent } from './shared/page-safety.ts'
+import { observeYoutubeAds } from './shared/youtube-dom.ts'
 import type {
   DomScanSignals,
   ExtensionEvent,
@@ -47,6 +49,7 @@ const SCAREWARE_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
   { label: 'ClickFix / Win+R paste lure', regex: /\b(press win\s*\+\s*r|windows key\s*\+\s*r|ctrl\s*\+\s*v.*powershell|paste and run)\b/i },
   { label: 'Fake browser update lure', regex: /\b(urgent chrome update|browser is out of date|critical security patch download)\b/i },
   { label: 'Fake robot / allow notifications trap', regex: /\b(click allow to prove you are not a robot|press allow to continue watching)\b/i },
+  { label: 'Fake CAPTCHA redirect lure', regex: /\bconfirm you are not a robot\b[\s\S]{0,80}\bclick the button\b/i },
   { label: 'Tech support scam popup', regex: /\b(microsoft|apple|windows) (support|technician|security)\b[^.]{0,80}\b(call|toll[- ]free|1[- ]?8\d{2})\b/i },
 ]
 
@@ -268,7 +271,10 @@ function collectDomSignals(): DomScanSignals {
   let deceptiveDownloadCount = 0
   document.querySelectorAll('a[href]').forEach((a) => {
     const href = (a.getAttribute('href') || '').toLowerCase()
-    if (/\.(exe|scr|msi|bat|vbs|hta)(\?|$)/.test(href)) deceptiveDownloadCount++
+    const label = (a.textContent || '').trim()
+    if (/\.(exe|scr|msi|bat|vbs|hta)(\?|$)/.test(href) &&
+        (/\.(?:pdf|docx?|jpe?g|png|mp4)\.(?:exe|scr|bat|vbs|hta)(\?|$)/.test(href) ||
+         /\b(?:play video|watch now|verify.*human|open (?:invoice|document))\b/i.test(label))) deceptiveDownloadCount++
   })
 
   return {
@@ -281,6 +287,7 @@ function collectDomSignals(): DomScanSignals {
     externalScriptDomains: extHosts.size,
     deceptiveDownloadCount,
     walletDrainerMatches,
+    ...getScamActionContext(document),
   }
 }
 
@@ -289,118 +296,44 @@ function applyCosmeticAdHiding(): void {
   const style = document.createElement('style')
   style.id = 'nova-cosmetic-ads'
   style.textContent = `
-    .adsbox, .adbox, .banner_ads, .banner-ads, .textads, .ad-unit, .afs_ads, .ad-zone, .ad-space,
-    .adsbygoogle, ins.adsbygoogle,
-    .ad-container, .demo-ad, .ad-label, .ad-content, .ad-button, .banner-ad, .sidebar-ad,
-    .sponsored-container, .sponsored-content, .inline-ad-container, .inline-ad-content, .inline-ad-wrapper,
-    .dynamic-ad, .floating-ad, .interactive-ad, .video-overlay-ad,
-    .deceptive-ad, .popup-chain, .redirect-test, .anti-adblock-test,
-    .video-ad-container, .player-ad-wrapper, .ad-video-slot, .ima-ad-container,
-    .interstitial-ad, .fullscreen-ad, .ad-overlay, .popup-ad, .modal-ad,
-    .social-feed-ad, .sponsored-post, .feed-ad,
-    .sticky-ad-container, .anchor-ad, .sticky-footer-ad, .bottom-ad-unit,
-    .text-ad, .textAd, .text-advertisement, .google-text-ad,
-    .affiliate-link-container, .affiliate-ad, .partner-links, .sponsored-links,
-    .ad-slot, .ad-banner, .ad-block, .ad-placement, .banner_ad, .sponsored_ad,
-    [id^="div-gpt-ad"], [id^="google_ads_"], #ad_ctd,
-    iframe[src*="doubleclick.net"], iframe[src*="googlesyndication.com"],
-    [class^="ad-banner"], [class*=" ad-banner"] { display: none !important; }
+    :is(
+      .adsbox, .adbox, .banner_ads, .banner-ads, .textads, .ad-unit, .afs_ads, .ad-zone, .ad-space,
+      .adsbygoogle, ins.adsbygoogle, .ad-container, .demo-ad, .banner-ad, .sidebar-ad,
+      .google-ad, .ad-banner-top,
+      .mobile-ad-banner, .ad-box, .ad-wrap, .ad-wrapper,
+      .expandable-ad, .native-content-ad-container, .rich-media-ad-container,
+      .OUTBRAIN, .TRC_RelatedList,
+      .sponsored-container, .sponsored-content, .inline-ad-container, .inline-ad-content, .inline-ad-wrapper,
+      .dynamic-ad, .floating-ad, .interactive-ad, .video-overlay-ad,
+      .video-ad-container, .player-ad-wrapper, .ad-video-slot, .ima-ad-container,
+      .interstitial-ad, .fullscreen-ad, .ad-overlay, .popup-ad, .modal-ad,
+      .social-feed-ad, .sponsored-post, .feed-ad,
+      .sticky-ad-container, .anchor-ad, .sticky-footer-ad, .bottom-ad-unit,
+      .text-ad, .textAd, .text-advertisement, .google-text-ad,
+      .affiliate-ad,
+      .ad-slot, .ad-banner, .ad-placement, .banner_ad, .sponsored_ad,
+      .deceptive-ad,
+      [id^="div-gpt-ad"], [id^="google_ads_"], #ad_ctd,
+      iframe[src*="doubleclick.net"], iframe[src*="googlesyndication.com"],
+      [class^="ad-banner"], [class*=" ad-banner"]
+    ) {
+      display: none !important;
+    }
   `
   document.documentElement.append(style)
 }
 
-function setupCookieConsentControl(): void {
-  const CMP_SELECTORS = [
-    '#onetrust-reject-all-handler',
-    '#onetrust-close-btn-container button',
-    '#CybotCookiebotDialogBodyButtonDecline',
-    '#didomi-notice-disagree-button',
-    'button[data-testid="uc-deny-all-button"]',
-    '.qc-cmp2-summary-buttons button[mode="secondary"]',
-    '.osano-cm-denyAll',
-    '.cmplz-deny',
-    '.klaro .cm-btn-decline',
-    'button[aria-label="Reject all"]',
-    'button[aria-label*="Decline" i]',
-    'button[aria-label*="Reject" i]',
-  ]
-  const REJECT_TEXT_RE =
-    /^(reject all|decline all|deny all|refuse all|only necessary|necessary only|reject|decline|disagree|continue without accepting|no thanks)$/i
-  const handled = new WeakSet<Element>()
-
-  const isVisible = (el: Element): boolean => {
-    const style = window.getComputedStyle(el)
-    const rect = el.getBoundingClientRect()
-    return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0
-  }
-
-  const tryDecline = (): void => {
-    for (const selector of CMP_SELECTORS) {
-      const el = document.querySelector<HTMLElement>(selector)
-      if (!el || handled.has(el) || !isVisible(el)) continue
-      handled.add(el)
-      el.click()
-      return
-    }
-
-    const candidates = document.querySelectorAll<HTMLElement>('button, [role="button"], a')
-    for (const btn of candidates) {
-      if (handled.has(btn) || !isVisible(btn)) continue
-      const text = (btn.innerText || btn.getAttribute('aria-label') || '').trim()
-      if (!REJECT_TEXT_RE.test(text)) continue
-      const banner = btn.closest(
-        '[class*="cookie" i], [id*="cookie" i], [class*="consent" i], [id*="consent" i], [aria-label*="cookie" i], [role="dialog"]',
-      )
-      if (!banner) continue
-      handled.add(btn)
-      btn.click()
-      return
-    }
-  }
-
-  let scheduled = false
-  const schedule = (): void => {
-    if (scheduled) return
-    scheduled = true
-    window.setTimeout(() => {
-      scheduled = false
-      tryDecline()
-    }, 400)
-  }
-
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', schedule, { once: true })
-  } else {
-    schedule()
-  }
-
-  const observer = new MutationObserver(schedule)
-  observer.observe(document.documentElement, { childList: true, subtree: true })
-  // Cookie banners appear early; stop watching after a while to keep pages fast.
-  window.setTimeout(() => observer.disconnect(), 20_000)
-}
-
-const ADBLOCK_WALL_TEXT_RE =
-  /adblock|ad block|ad-block|ublock|disable your (?:ad )?blocker|turn off your (?:ad )?blocker|whitelist (?:this|our) (?:site|domain)|allow ads/i
-
-// These pages are diagnostic tools: their demo ads and buttons must stay
-// usable, so NOVA does not hide their own test UI.
-const AD_TEST_HOST_RE = /(^|\.)tryblock\.org$/i
+// Do not auto-dismiss diagnostic pages' own anti-block overlays. Their ad baits
+// still need the same cosmetic filters as ads on regular pages.
+const AD_TEST_HOST_RE =
+  /(^|\.)(?:tryblock\.org|adblock\.turtlecute\.org|superadblocktest\.com|obfusgated\.com|adblockbench\.com)$/i
 
 function isAdTestPage(): boolean {
   return AD_TEST_HOST_RE.test(window.location.hostname)
 }
 
 function looksLikeAdblockWall(el: HTMLElement): boolean {
-  if (el.id === HOST_ID) return false
-  const text = (el.innerText || '').slice(0, 1200)
-  if (!text || !ADBLOCK_WALL_TEXT_RE.test(text)) return false
-  const rect = el.getBoundingClientRect()
-  const style = window.getComputedStyle(el)
-  const covers = rect.width >= window.innerWidth * 0.45 && rect.height >= window.innerHeight * 0.25
-  const floating =
-    style.position === 'fixed' || style.position === 'absolute' || Number(style.zIndex || 0) >= 1000
-  return covers || floating || el.getAttribute('role') === 'dialog' || el.tagName === 'DIALOG'
+  return isAdblockWall(el)
 }
 
 function ensureBaitShield(active: boolean): void {
@@ -425,6 +358,8 @@ function ensureBaitShield(active: boolean): void {
   document.documentElement.append(style)
 }
 
+const hiddenAdblockWalls = new Map<HTMLElement, { value: string; priority: string }>()
+
 function dismissAdblockWalls(enableBait = false): number {
   let removed = 0
   const candidates = document.querySelectorAll<HTMLElement>(
@@ -437,15 +372,7 @@ function dismissAdblockWalls(enableBait = false): number {
     )
     if (hasMatchingChild) continue
 
-    const dismiss = [...el.querySelectorAll<HTMLElement>('button, a, [role="button"]')].find((btn) => {
-      const label = (btn.innerText || btn.getAttribute('aria-label') || '').trim()
-      return /continue|close|dismiss|i understand|proceed|no thanks|maybe later|already (?:disabled|whitelisted)/i.test(label)
-    })
-    try {
-      dismiss?.click()
-    } catch {
-      // Ignore buttons that throw.
-    }
+    hiddenAdblockWalls.set(el, { value: el.style.getPropertyValue('display'), priority: el.style.getPropertyPriority('display') })
     el.style.setProperty('display', 'none', 'important')
     removed++
   }
@@ -462,7 +389,7 @@ function dismissAdblockWalls(enableBait = false): number {
   return removed
 }
 
-function setupAntiAdblockObserver(): void {
+function setupAntiAdblockObserver(): () => void {
   let timer: number | undefined
   const schedule = (): void => {
     if (timer !== undefined) return
@@ -474,46 +401,36 @@ function setupAntiAdblockObserver(): void {
   const observer = new MutationObserver(schedule)
   observer.observe(document.documentElement, { childList: true, subtree: true })
   schedule()
-  window.setTimeout(() => observer.disconnect(), 60_000)
-}
-
-function setupYoutubeAdCleanup(): void {
-  if (document.getElementById('nova-youtube-ads')) return
-  const style = document.createElement('style')
-  style.id = 'nova-youtube-ads'
-  style.textContent = `
-    #masthead-ad, #player-ads, #panels ytd-ads-engagement-panel-content-renderer,
-    ytd-display-ad-renderer, ytd-ad-slot-renderer, ytd-promoted-sparkles-web-renderer,
-    ytd-promoted-video-renderer, ytd-in-feed-ad-layout-renderer, ytd-compact-promoted-video-renderer,
-    ytd-banner-promo-renderer, ytd-statement-banner-renderer, ytd-companion-slot-renderer,
-    .ytp-ad-overlay-container, .ytp-ad-text-overlay, .ytp-ad-image-overlay,
-    .video-ads.ytp-ad-module, .ytp-ad-progress-list, .ytp-ad-player-overlay-layout { display: none !important; }
-  `
-  document.documentElement.append(style)
-
-  const skipAd = (): void => {
-    const player = document.querySelector('#movie_player')
-    if (!(player instanceof HTMLElement) || !player.classList.contains('ad-showing')) return
-    const skip = document.querySelector<HTMLElement>(
-      '.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern',
-    )
-    if (skip) {
-      skip.click()
-      return
+  return () => {
+    observer.disconnect()
+    window.clearTimeout(timer)
+    for (const [el, original] of hiddenAdblockWalls) {
+      if (original.value) el.style.setProperty('display', original.value, original.priority)
+      else el.style.removeProperty('display')
     }
-    const video = document.querySelector<HTMLVideoElement>('#movie_player video')
-    if (video && Number.isFinite(video.duration) && video.duration > 1 && video.currentTime < video.duration - 1) {
-      video.currentTime = Math.max(video.currentTime, video.duration - 0.4)
-    }
+    hiddenAdblockWalls.clear()
   }
-
-  const observer = new MutationObserver(skipAd)
-  observer.observe(document.documentElement, { childList: true, subtree: true })
-  window.setInterval(skipAd, 1000)
 }
 
 async function initNovaContentShield(): Promise<void> {
   let settings: NovaSettings = await loadSettings()
+  let protectionKey = ''
+  let stopPageProtections = (): void => {}
+  const syncPageProtections = (): void => {
+    const key = JSON.stringify([settings.adTrackerBlocking, settings.cookieConsentControl, settings.antiAdblockBypass])
+    if (key === protectionKey) return
+    protectionKey = key
+    stopPageProtections()
+    const cleanups: Array<() => void> = []
+    if (settings.adTrackerBlocking) {
+      applyCosmeticAdHiding()
+      cleanups.push(() => document.getElementById('nova-cosmetic-ads')?.remove())
+      if (/(^|\.)(?:youtube\.com|youtube-nocookie\.com)$/i.test(window.location.hostname)) cleanups.push(observeYoutubeAds(document))
+    }
+    if (settings.cookieConsentControl) cleanups.push(observeCookieConsent(document))
+    if (settings.adTrackerBlocking && settings.antiAdblockBypass && !isAdTestPage()) cleanups.push(setupAntiAdblockObserver())
+    stopPageProtections = () => cleanups.forEach((cleanup) => cleanup())
+  }
   let currentReport: ScanReport = analyzeUrlLocally(window.location.href, settings)
   let pageReport: ScanReport = currentReport
   let bypassedSession = false
@@ -559,7 +476,7 @@ async function initNovaContentShield(): Promise<void> {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        gap: 12px;
+        gap: 8px;
         height: 32px;
         padding: 0 14px;
         border-radius: 999px;
@@ -1126,7 +1043,10 @@ async function initNovaContentShield(): Promise<void> {
 
     // Never gate a well-known platform on a cloud-only heuristic.
     try {
-      if (isReputablePlatform(new URL(window.location.href).hostname)) {
+      const host = new URL(window.location.href).hostname
+      const explicitlyBlocked = domainMatchesList(host, settings.blocklist) ||
+        settings.userOverrides[normalizePageUrl(window.location.href)]?.severity === 'threat'
+      if (isReputablePlatform(host) && !explicitlyBlocked && !report.confirmedThreat) {
         gate.hidden = true
         document.documentElement.style.removeProperty('visibility')
         return
@@ -1187,6 +1107,7 @@ async function initNovaContentShield(): Promise<void> {
 
     aiBars.replaceChildren()
     const rows: Array<[string, number]> = [
+      ...(typeof ai.metrics.neuralScore === 'number' ? [['Neural model', ai.metrics.neuralScore] as [string, number]] : []),
       ['Metadata / C2PA', ai.metrics.metadataScore],
       ['Frequency Spectrum', ai.metrics.spectrumScore],
       ['Sensor Noise Residual', ai.metrics.noiseScore],
@@ -1478,10 +1399,20 @@ async function initNovaContentShield(): Promise<void> {
     void sendRuntimeMessage({ type: 'SCAN_DOM_SIGNALS', signals }).catch(() => {})
   }
 
+  let domInspectionTimer: number | undefined
+  const scheduleDomInspection = (): void => {
+    if (!settings.autoScanPages || domInspectionTimer !== undefined) return
+    domInspectionTimer = window.setTimeout(() => {
+      domInspectionTimer = undefined
+      runDomInspection()
+    }, 500)
+  }
+  document.addEventListener('click', scheduleDomInspection, true)
+
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => window.setTimeout(runDomInspection, 350), { once: true })
+    document.addEventListener('DOMContentLoaded', scheduleDomInspection, { once: true })
   } else {
-    window.setTimeout(runDomInspection, 350)
+    scheduleDomInspection()
   }
 
   onRuntimeMessage((message: unknown) => {
@@ -1494,12 +1425,15 @@ async function initNovaContentShield(): Promise<void> {
     }
     if (event.type === 'SETTINGS_UPDATED') {
       settings = event.settings
+      syncPageProtections()
       syncQuickSettings()
       updateGate(pageReport)
       return
     }
     if (event.type === 'SHOW_REPORT') {
-      if (event.pageReport) pageReport = event.pageReport
+      const pageMatches = (report: ScanReport): boolean => !report.target || normalizePageUrl(report.target) === normalizePageUrl(window.location.href)
+      if (event.report.source === 'page' && !pageMatches(event.report)) return
+      if (event.pageReport && pageMatches(event.pageReport)) pageReport = event.pageReport
       if (typeof event.bypassed === 'boolean') bypassedSession = event.bypassed
       const shouldOpen = event.report.source === 'selection' || event.report.source === 'image'
       renderReport(event.report, shouldOpen)
@@ -1512,10 +1446,7 @@ async function initNovaContentShield(): Promise<void> {
 
   renderReport(currentReport, false)
   document.documentElement.append(host)
-  if (settings.adTrackerBlocking && !isAdTestPage()) applyCosmeticAdHiding()
-  if (settings.adTrackerBlocking && /(^|\.)youtube\.com$/i.test(window.location.hostname)) setupYoutubeAdCleanup()
-  if (settings.cookieConsentControl) setupCookieConsentControl()
-  if (settings.antiAdblockBypass && !isAdTestPage()) setupAntiAdblockObserver()
+  syncPageProtections()
 }
 
 

@@ -3,7 +3,6 @@ import type { DomScanSignals, NovaSettings, ScanFinding, ScanReport, Severity } 
 export const REPUTABLE_PLATFORM_DOMAINS: ReadonlyArray<string> = [
   'github.com',
   'githubusercontent.com',
-  'github.io',
   'gitlab.com',
   'google.com',
   'googleapis.com',
@@ -39,10 +38,6 @@ export const REPUTABLE_PLATFORM_DOMAINS: ReadonlyArray<string> = [
   'npmjs.com',
   'pypi.org',
   'cloudflare.com',
-  'pages.dev',
-  'vercel.app',
-  'netlify.app',
-  'onrender.com',
   'reddit.com',
   'linkedin.com',
   'discord.com',
@@ -155,6 +150,8 @@ export function domainMatchesList(hostname: string, list: ReadonlyArray<string>)
 }
 
 export function isReputablePlatform(hostname: string): boolean {
+  // User-published sites and raw files do not inherit their hosting company's trust.
+  if (domainMatchesList(hostname, ['sites.google.com', 'githubusercontent.com'])) return false
   return domainMatchesList(hostname, REPUTABLE_PLATFORM_DOMAINS)
 }
 
@@ -174,6 +171,14 @@ function deobfuscateBrandToken(value: string): string {
 
 function isOfficialDomainForBrand(hostname: string, domains: ReadonlyArray<string>): boolean {
   return domains.some((official) => hostname === official || hostname.endsWith(`.${official}`))
+}
+
+function containsBrandImpersonation(host: string, brand: string): boolean {
+  if (!host.includes(brand)) return false
+  if (brand.length > 4) return true
+  // Short names such as UPS occur inside ordinary words (backups, startups).
+  return host.split(/[.-]/).some((label) => label === brand ||
+    label.startsWith(brand) && /^(?:login|verify|secure|support|tracking|delivery|billing|account|update)/.test(label.slice(brand.length)))
 }
 
 function isPrivateOrLocalHost(hostname: string): boolean {
@@ -356,10 +361,10 @@ export function analyzeUrlLocally(
   }
 
   if (host.includes('xn--')) {
-    score += 45
+    score += 12
     findings.push({
       title: 'Punycode / internationalized domain (IDN)',
-      explanation: 'Punycode domains (xn--) can disguise lookalike characters as trusted brands.',
+      explanation: 'Internationalized domain. This is a weak signal alone; many legitimate sites use non-Latin names.',
       severity: 'suspicious',
     })
   }
@@ -367,18 +372,18 @@ export function analyzeUrlLocally(
   const localHost = isPrivateOrLocalHost(host)
   if (!localHost && isRawIpHost(host)) {
     const sensitive = SENSITIVE_PATH_RE.test(url.pathname + url.search)
-    score += sensitive ? 70 : 45
+    score += sensitive ? 30 : 12
     findings.push({
       title: 'Direct IP address host',
       explanation: 'Legitimate consumer sites rarely serve pages or login forms directly from raw IP addresses.',
-      severity: sensitive ? 'threat' : 'suspicious',
+      severity: 'suspicious',
     })
   }
 
   const deobfuscatedHost = deobfuscateBrandToken(host)
   for (const entry of OFFICIAL_BRAND_DOMAINS) {
     if (isOfficialDomainForBrand(host, entry.domains)) continue
-    if (!localHost && deobfuscatedHost.includes(entry.brand)) {
+    if (!localHost && containsBrandImpersonation(deobfuscatedHost, entry.brand)) {
       const sensitive = SENSITIVE_PATH_RE.test(url.pathname + url.search + host)
       score += sensitive ? 70 : 50
       findings.push({
@@ -395,11 +400,11 @@ export function analyzeUrlLocally(
   const sensitivePath = SENSITIVE_PATH_RE.test(url.pathname + url.search)
 
   if (!localHost && RISKY_TLDS.has(tld)) {
-    score += sensitivePath ? 55 : 32
+    score += sensitivePath ? 18 : 10
     findings.push({
       title: `High-risk top-level domain (.${tld})`,
       explanation: `The .${tld} TLD has elevated spam, adware, and phishing abuse rates.`,
-      severity: sensitivePath ? 'threat' : 'suspicious',
+      severity: 'suspicious',
     })
   }
 
@@ -413,7 +418,7 @@ export function analyzeUrlLocally(
   }
 
   if (!localHost && labels.length >= 5) {
-    score += 35
+    score += 10
     findings.push({
       title: 'Deeply nested subdomain chain',
       explanation: `Hostname has ${labels.length} dot-separated levels, often used to hide the true root domain.`,
@@ -426,7 +431,7 @@ export function analyzeUrlLocally(
     .split('/')
     .find((segment) => segment.length >= 60 && /[a-z]/.test(segment) && /[A-Z]/.test(segment) && /\d/.test(segment))
   if (!localHost && !isReputablePlatform(host) && longToken) {
-    score += 30
+    score += 8
     findings.push({
       title: 'Long random-looking link token',
       explanation:
@@ -514,7 +519,8 @@ export function analyzeDomSignals(
     })
   }
 
-  if (!reputable && signals.scarewareMatches.length > 0) {
+  if (!reputable && signals.scarewareMatches.length > 0 &&
+      (signals.scamActionContext || signals.clickjackOverlayCount > 0)) {
     score += 72
     findings.push({
       title: 'Scareware / fake security or ClickFix lure detected',
@@ -523,7 +529,7 @@ export function analyzeDomSignals(
     })
   }
 
-  if (!reputable && signals.walletDrainerMatches.length > 0) {
+  if (!reputable && signals.walletDrainerMatches.length > 0 && signals.walletSecretInput) {
     score += 68
     findings.push({
       title: 'Suspicious crypto wallet drainer / seed lure',
@@ -630,13 +636,13 @@ const SPAM_PROMO_RULES: ReadonlyArray<PatternRule> = [
     explanation: 'Uses time-pressure sales/spam phrasing to rush action.',
   },
   {
-    pattern: /\b(\d{2,3}%\s*off|save up to \d+%|biggest deals|black friday|cyber monday|rate lock|special offer|exclusive deal|free trial|\$\d+(?:\.\d{2})?\s*(?:a|per)\s*month)\b/i,
+    pattern: /(?:\b\d{2,3}%\s*off\b|\bsave up to \d+%|\bbiggest deals\b|\bblack friday\b|\bcyber monday\b|\brate lock\b|\bspecial offer\b|\bexclusive deal\b|\bfree trial\b|\$\d+(?:\.\d{2})?\s*(?:a|per)\s*month\b)/i,
     weight: 20,
     title: 'Promotional blast / discount marketing language',
     explanation: 'Matches commercial bulk-marketing or promotional spam patterns.',
   },
   {
-    pattern: /\b(claim (?:your )?(?:bonus|credits|offer)|limited[- ]time|grab yours|catch the sale|now live\s*\|)\b/i,
+    pattern: /\b(?:claim (?:your )?(?:bonus|credits|offer)|limited[- ]time|grab yours|catch the sale|now live\s*\|)/i,
     weight: 18,
     title: 'Bulk marketing call-to-action',
     explanation: 'Contains high-volume promotional solicitation wording.',
@@ -712,17 +718,9 @@ export function analyzeMessageLocally(
     })
   }
 
-  // If the mail is already inside Gmail/Outlook Spam/Junk folder, reflect mail-provider spam flag
-  if (options?.isSpamFolder) {
-    promoSpamScore += 30
-    findings.push({
-      title: 'Flagged in Spam / Junk folder',
-      explanation: 'Message was classified as spam/unsolicited mail by your email provider.',
-      severity: 'suspicious',
-    })
-  }
-
-  // Pure promotional/spam signals stay in Yellow (<= 58) unless phishing/spoofing/bad URLs exist
+  // Folder placement is external metadata. Severity comes from NOVA's own
+  // inspection of the sender, subject, body snippet, and links.
+  // Pure promotional/spam signals stay below the high-confidence threat range.
   score += Math.min(58, promoSpamScore)
 
   if (options?.senderText) {
@@ -770,7 +768,7 @@ export function analyzeMessageLocally(
     severity === 'threat'
       ? 'High-confidence scam or phishing'
       : severity === 'suspicious'
-        ? options?.isSpamFolder || boundedScore < 45
+        ? boundedScore < 45
           ? 'Spam / promotional caution'
           : 'Suspicious message indicators'
         : 'Safe — No threat indicators found'

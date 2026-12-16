@@ -8,7 +8,8 @@ const CHECK_IDS: ReadonlyArray<keyof Pick<
   | 'webmailDots'
   | 'linkHoverPeek'
   | 'downloadGuard'
-  | 'adTrackerBlocking'
+   | 'adTrackerBlocking'
+   | 'popupBlocking'
   | 'minerBlocking'
   | 'cookieConsentControl'
   | 'blockAutoDownloads'
@@ -25,6 +26,7 @@ const CHECK_IDS: ReadonlyArray<keyof Pick<
   'linkHoverPeek',
   'downloadGuard',
   'adTrackerBlocking',
+  'popupBlocking',
   'minerBlocking',
   'cookieConsentControl',
   'blockAutoDownloads',

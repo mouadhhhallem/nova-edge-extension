@@ -1,6 +1,5 @@
 import { env, pipeline, RawImage } from '@huggingface/transformers'
-
-const MODEL_ID = 'onnx-community/SMOGY-Ai-images-detector-ONNX'
+import { AI_IMAGE_MODEL, AI_IMAGE_MODEL_LABEL, AI_IMAGE_MODEL_REVISION } from './shared/image.ts'
 
 env.allowLocalModels = false
 env.useBrowserCache = true
@@ -37,15 +36,16 @@ async function configureModelCache(): Promise<void> {
 }
 
 type ClassificationItem = { label: string; score: number }
-type ClassifierFn = (input: RawImage) => Promise<ClassificationItem[]>
+type ClassifierFn = (input: RawImage, options?: { top_k?: number }) => Promise<ClassificationItem[]>
 
 let classifierPromise: Promise<ClassifierFn> | null = null
 
 async function getClassifier(): Promise<ClassifierFn> {
   if (!classifierPromise) {
     await configureModelCache()
-    classifierPromise = pipeline('image-classification', MODEL_ID, {
-      dtype: 'q4',
+    classifierPromise = pipeline('image-classification', AI_IMAGE_MODEL, {
+      revision: AI_IMAGE_MODEL_REVISION,
+      dtype: 'fp16',
       device: 'wasm',
     }) as Promise<ClassifierFn>
   }
@@ -62,27 +62,32 @@ chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) =
     try {
       const classifier = await getClassifier()
       const image = await RawImage.fromURL(imageSource)
-      const results = await classifier(image)
+      const results = await classifier(image, { top_k: 2 })
 
-      let artificialScore = 0
-      let humanScore = 0
-      for (const item of results) {
-        const lower = item.label.toLowerCase()
-        if (lower.includes('artif') || lower.includes('ai') || lower.includes('fake')) {
-          artificialScore = item.score
-        } else if (lower.includes('human') || lower.includes('real')) {
-          humanScore = item.score
-        }
+      const artificial = results.find((item) => /\b(?:artificial|ai|fake|generated)\b/i.test(item.label))
+      const human = results.find((item) => /\b(?:human|real)\b/i.test(item.label))
+      if (!artificial && !human) {
+        throw new Error('The local image model returned unrecognized class labels.')
       }
 
-      if (artificialScore === 0 && humanScore > 0) artificialScore = Math.max(0, 1 - humanScore)
-      if (humanScore === 0 && artificialScore > 0) humanScore = Math.max(0, 1 - artificialScore)
+      const artificialScore = artificial?.score ?? 1 - (human?.score ?? 0)
+      const humanScore = human?.score ?? 1 - artificialScore
+      if (
+        !Number.isFinite(artificialScore) ||
+        !Number.isFinite(humanScore) ||
+        artificialScore < 0 ||
+        artificialScore > 1 ||
+        humanScore < 0 ||
+        humanScore > 1
+      ) {
+        throw new Error('The local image model returned invalid confidence scores.')
+      }
 
       sendResponse({
         ok: true,
         artificialScore,
         humanScore,
-        modelName: 'SMOGY Swin Vision Transformer (ONNX)',
+        modelName: `${AI_IMAGE_MODEL_LABEL} (ONNX)`,
       })
     } catch (error) {
       classifierPromise = null

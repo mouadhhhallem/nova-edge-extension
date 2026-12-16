@@ -111,6 +111,11 @@ export function parseReport(value: unknown, targetUrl?: string): ScanReport {
   })
 
   const engineObj = isRecord(value.engine) ? value.engine : null
+  const intel = engineObj && isRecord(engineObj.intel) ? engineObj.intel : null
+  const confirmedThreat = Boolean(intel && Array.isArray(intel.results) && intel.results.some(
+    (result) => isRecord(result) && result.target === 'url' &&
+      (result.status === 'malicious' || Number(result.detections) > 0),
+  ))
   const rawRiskScore =
     typeof engineObj?.riskScore === 'number'
       ? engineObj.riskScore
@@ -154,6 +159,7 @@ export function parseReport(value: unknown, targetUrl?: string): ScanReport {
     verdict,
     summary,
     findings: filteredFindings,
+    ...(confirmedThreat ? { confirmedThreat: true } : {}),
     ...(typeof riskScore === 'number' ? { riskScore } : {}),
     engine: 'cloud',
     timestamp: typeof value.timestamp === 'string' ? value.timestamp : new Date().toISOString(),
@@ -292,7 +298,7 @@ export async function scanUrlHybrid(rawUrl: string, settings: NovaSettings): Pro
     // Well-known platforms should not turn yellow/red from cloud-only
     // heuristics (shared-host URLhaus history, brand matching, OTP fields,
     // generic eval notices, missing third-party API keys).
-    if (isReputablePlatform(host) && localReport.severity === 'safe' && isReputableNoiseReport(merged)) {
+    if (isReputablePlatform(host) && !merged.confirmedThreat && localReport.severity === 'safe' && isReputableNoiseReport(merged)) {
       return {
         ...merged,
         severity: 'safe',

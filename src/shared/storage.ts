@@ -73,6 +73,7 @@ export function normalizeSettings(raw: unknown): NovaSettings {
     downloadGuard: typeof data.downloadGuard === 'boolean' ? data.downloadGuard : DEFAULT_SETTINGS.downloadGuard,
     adTrackerBlocking:
       typeof data.adTrackerBlocking === 'boolean' ? data.adTrackerBlocking : DEFAULT_SETTINGS.adTrackerBlocking,
+    popupBlocking: typeof data.popupBlocking === 'boolean' ? data.popupBlocking : DEFAULT_SETTINGS.popupBlocking,
     minerBlocking: typeof data.minerBlocking === 'boolean' ? data.minerBlocking : DEFAULT_SETTINGS.minerBlocking,
     cookieConsentControl:
       typeof data.cookieConsentControl === 'boolean'

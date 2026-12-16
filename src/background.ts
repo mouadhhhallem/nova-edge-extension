@@ -1,5 +1,6 @@
 import { buildAiImageScanReport } from './shared/ai-image-detector.ts'
 import { EXTRA_TRACKER_DOMAINS } from './shared/ad-domains.ts'
+import { AI_IMAGE_MODEL_LABEL } from './shared/image.ts'
 import { scanMessageHybrid, scanUrlHybrid, submitWrongVerdictReport } from './shared/api.ts'
 import {
   analyzeDomSignals,
@@ -10,6 +11,7 @@ import {
   normalizePageUrl,
 } from './shared/local-analyzer.ts'
 import { severityRank } from './shared/severity.ts'
+import { buildUrlThreatRule, threatRuleId } from './shared/url-rules.ts'
 import {
   addBypassedUrl,
   addDomainToAllowlist,
@@ -229,9 +231,40 @@ const AD_TRACKER_EXTRA = [
   'openfpcdn.io',
   'dev.siliconsquire.com',
   'hotjar.com',
+  'googletagservices.com',
+  'tpc.googlesyndication.com',
+  'googleads.g.doubleclick.net',
+  'googleads4.g.doubleclick.net',
+  'securepubads.g.doubleclick.net',
+  'pubads.g.doubleclick.net',
+  'pagead.l.doubleclick.net',
+  'static.criteo.net',
+  'bidder.criteo.com',
+  'dis.criteo.com',
+  'gum.criteo.com',
+  'sslwidget.criteo.com',
+  'indexexchange.com',
+  'spotxchange.com',
+  'search.spotxchange.com',
+  'chartboost.com',
+  'live.chartboost.com',
+  'api.fyber.com',
+  'ironsource.mobi',
+  'inmobi.com',
+  'liftoff.io',
+  'pangleglobal.com',
+  'stickyadstv.com',
+  '3lift.com',
+  'kargo.com',
+  'adroll.com',
+  'adroll.net',
+  'fwmrm.net',
+  'tremorhub.com',
+  'innovid.com',
+  'brightcove.com',
 ] as const
 
-const AD_SCRIPT_PATH_FILTERS = ['/ads.js', '/pagead.js'] as const
+const AD_SCRIPT_PATH_FILTERS = ['/ads\\.js([?#]|$)', '/pagead\\.js([?#]|$)'] as const
 const TRACKER_URL_FILTERS = [
   '||facebook.com/tr/',
   '||pinimg.com/ct/core.js',
@@ -254,6 +287,18 @@ const MINER_DOMAINS = [
   'minexmr.com',
   'supportxmr.com',
   'coinpot.co',
+  'crypto-loot.com',
+  'crypto-loot.org',
+  'coin-have.com',
+  'coinhive.ms',
+  'coinhiveproxy.com',
+  'deepminer.net',
+  'deepminer.org',
+  'webminerpool.com',
+  'browsermine.com',
+  'minero.cc',
+  'coinnebula.com',
+  'ppoi.org',
 ] as const
 
 const AUTO_DOWNLOAD_GESTURE_MS = 5_000
@@ -270,6 +315,12 @@ const tabPageReports = new Map<number, ScanReport>()
 const tabLatestReports = new Map<number, ScanReport>()
 const tabRightClickMedia = new Map<number, RightClickMediaContext>()
 const inFlightUrlScans = new Map<string, Promise<ScanReport>>()
+const tabScanVersions = new Map<number, number>()
+const tabScanUrls = new Map<number, string>()
+let nextScanVersion = 0
+const popupTargets = new Map<number, { expiresAt: number }>()
+const blockedPopupTabs = new Set<number>()
+const POPUP_SCAN_WINDOW_MS = 15_000
 
 let offscreenCreating: Promise<void> | null = null
 
@@ -318,53 +369,22 @@ function buildBlockedPageUrl(report: ScanReport, targetUrl: string): string {
 async function syncDnrBlockRule(url: string, report: ScanReport, settings: NovaSettings): Promise<void> {
   if (!chrome.declarativeNetRequest?.updateDynamicRules) return
   const host = hostnameOf(url)
-  if (!host || host === 'localhost' || host === '127.0.0.1' || isReputablePlatform(host)) return
+  if (!host || host === 'localhost' || host === '127.0.0.1') return
 
-  const ruleId = hashToRuleId(host)
+  const ruleId = threatRuleId(url)
   const shouldBlock = settings.blockThreat && report.severity === 'threat' && !isUrlTrustedOnThisPc(url, settings)
 
   try {
     if (shouldBlock) {
       const blockedPath = `/blocked.html?url=${encodeURIComponent(url)}&severity=threat&verdict=${encodeURIComponent(report.verdict)}&summary=${encodeURIComponent(report.summary)}&score=${encodeURIComponent(String(report.riskScore ?? 92))}`
+      const rule = buildUrlThreatRule(url, blockedPath)
+      if (!rule) return
       await chrome.declarativeNetRequest.updateDynamicRules({
-        removeRuleIds: [ruleId, ruleId + 1],
-        addRules: [
-          {
-            id: ruleId,
-            priority: 1,
-            action: {
-              type: 'redirect' as chrome.declarativeNetRequest.RuleActionType,
-              redirect: { extensionPath: blockedPath },
-            },
-            condition: {
-              requestDomains: [host],
-              resourceTypes: ['main_frame' as chrome.declarativeNetRequest.ResourceType],
-            },
-          },
-          {
-            id: ruleId + 1,
-            priority: 1,
-            action: { type: 'block' as chrome.declarativeNetRequest.RuleActionType },
-            condition: {
-              requestDomains: [host],
-              resourceTypes: [
-                'sub_frame' as chrome.declarativeNetRequest.ResourceType,
-                'stylesheet' as chrome.declarativeNetRequest.ResourceType,
-                'script' as chrome.declarativeNetRequest.ResourceType,
-                'image' as chrome.declarativeNetRequest.ResourceType,
-                'font' as chrome.declarativeNetRequest.ResourceType,
-                'media' as chrome.declarativeNetRequest.ResourceType,
-                'xmlhttprequest' as chrome.declarativeNetRequest.ResourceType,
-                'ping' as chrome.declarativeNetRequest.ResourceType,
-                'websocket' as chrome.declarativeNetRequest.ResourceType,
-                'other' as chrome.declarativeNetRequest.ResourceType,
-              ],
-            },
-          },
-        ],
+        removeRuleIds: [ruleId],
+        addRules: [rule],
       })
     } else {
-      await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [ruleId, ruleId + 1] })
+      await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [ruleId] })
     }
   } catch {
     // Ignore DNR limits/errors on unsupported patterns.
@@ -377,7 +397,7 @@ async function removeDnrRuleForUrl(url: string): Promise<void> {
   if (!host) return
   try {
     const ruleId = hashToRuleId(host)
-    await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [ruleId, ruleId + 1] })
+    await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [...new Set([ruleId, ruleId + 1, threatRuleId(url)])] })
   } catch {
     // Ignore
   }
@@ -387,17 +407,17 @@ async function refreshProtectionRules(): Promise<void> {
   if (!chrome.declarativeNetRequest?.updateDynamicRules) return
   try {
     const settings = await loadSettings()
+    await refreshMainWorldScripts(settings)
     const existing = await chrome.declarativeNetRequest.getDynamicRules()
     const removeRuleIds = existing
       .filter((rule) => rule.id >= PROTECTION_RULE_BASE && rule.id < PROTECTION_RULE_END)
       .map((rule) => rule.id)
 
-    // Drop stale host-wide blocks left on reputable platforms by older builds.
+    // Retire old host-wide automatic blocks. Refresh learned URL rules against
+    // current settings too, so disabling protection or trusting a page takes effect.
     for (const rule of existing) {
       if (rule.id >= PROTECTION_RULE_BASE) continue
-      if (rule.condition.requestDomains?.some((domain) => isReputablePlatform(domain))) {
-        removeRuleIds.push(rule.id)
-      }
+      removeRuleIds.push(rule.id)
     }
 
     const addRules: chrome.declarativeNetRequest.Rule[] = []
@@ -412,20 +432,40 @@ async function refreshProtectionRules(): Promise<void> {
           condition: {
             requestDomains: [domain],
             excludedResourceTypes: ['main_frame' as chrome.declarativeNetRequest.ResourceType],
+            domainType: 'thirdParty' as chrome.declarativeNetRequest.DomainType,
           },
         })
       })
-      AD_SCRIPT_PATH_FILTERS.forEach((urlFilter, index) => {
+      AD_SCRIPT_PATH_FILTERS.forEach((regexFilter, index) => {
         addRules.push({
           id: AD_RULE_BASE + 500 + index,
           priority: 1,
           action: { type: 'block' as chrome.declarativeNetRequest.RuleActionType },
           condition: {
-            urlFilter,
-            resourceTypes: ['script' as chrome.declarativeNetRequest.ResourceType],
+            regexFilter,
+            resourceTypes: [
+              'script' as chrome.declarativeNetRequest.ResourceType,
+              'xmlhttprequest' as chrome.declarativeNetRequest.ResourceType,
+            ],
           },
         })
       })
+      // Public diagnostic pages probe same-origin baits with fetch(), so these
+      // path rules must include first-party XHR as well as script requests.
+      addRules.push(
+        ...['/widget/ads.', '/pagead.js', '/ads.js'].map((urlFilter, index) => ({
+          id: AD_RULE_BASE + 520 + index,
+          priority: 1,
+          action: { type: 'block' as chrome.declarativeNetRequest.RuleActionType },
+          condition: {
+            urlFilter,
+            resourceTypes: [
+              'script' as chrome.declarativeNetRequest.ResourceType,
+              'xmlhttprequest' as chrome.declarativeNetRequest.ResourceType,
+            ],
+          },
+        })),
+      )
       TRACKER_URL_FILTERS.forEach((urlFilter, index) => {
         addRules.push({
           id: AD_RULE_BASE + 600 + index,
@@ -460,6 +500,16 @@ async function refreshProtectionRules(): Promise<void> {
             excludedResourceTypes: ['main_frame' as chrome.declarativeNetRequest.ResourceType],
           },
         })
+      })
+      // Also catch explicitly named miner loaders served from a site's own host.
+      addRules.push({
+        id: MINER_RULE_BASE + 500,
+        priority: 1,
+        action: { type: 'block' as chrome.declarativeNetRequest.RuleActionType },
+        condition: {
+          regexFilter: '/(coinhive|coinimp|cryptoloot|webminepool|deepminer)([.-]min)?\\.js([?#]|$)',
+          resourceTypes: ['script' as chrome.declarativeNetRequest.ResourceType],
+        },
       })
     }
 
@@ -525,6 +575,30 @@ async function refreshProtectionRules(): Promise<void> {
     await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds, addRules })
   } catch (error) {
     console.warn(`NOVA protection rules could not be updated: ${errorMessage(error)}`)
+  }
+}
+
+async function refreshMainWorldScripts(settings: NovaSettings): Promise<void> {
+  try {
+    const ids = ['nova-popup-guard', 'nova-youtube-ads']
+    const existing = await chrome.scripting.getRegisteredContentScripts({ ids })
+    const scripts: chrome.scripting.RegisteredContentScript[] = []
+    if (settings.popupBlocking) scripts.push({
+      id: ids[0]!, js: ['popup-guard.js'], matches: ['http://*/*', 'https://*/*'],
+      runAt: 'document_start', world: 'MAIN', allFrames: true, matchOriginAsFallback: true,
+      persistAcrossSessions: true,
+    })
+    if (settings.adTrackerBlocking) scripts.push({
+      id: ids[1]!, js: ['youtube-main.js'],
+      matches: ['*://*.youtube.com/*', '*://*.youtube-nocookie.com/*'],
+      runAt: 'document_start', world: 'MAIN', allFrames: true, persistAcrossSessions: true,
+    })
+    const remove = existing.filter((script) => !scripts.some((desired) => desired.id === script.id)).map((script) => script.id)
+    if (remove.length) await chrome.scripting.unregisterContentScripts({ ids: remove })
+    const add = scripts.filter((script) => !existing.some((current) => current.id === script.id))
+    if (add.length) await chrome.scripting.registerContentScripts(add)
+  } catch (error) {
+    console.warn(`NOVA page guards could not be registered: ${errorMessage(error)}`)
   }
 }
 
@@ -741,6 +815,8 @@ function isUrlTrustedOnThisPc(url: string, settings: NovaSettings): boolean {
 }
 
 async function redirectIfHardBlocked(tabId: number, url: string, report: ScanReport, settings: NovaSettings): Promise<boolean> {
+  const version = tabScanVersions.get(tabId)
+  if (blockedPopupTabs.has(tabId)) return true
   if (!settings.blockThreat || report.severity !== 'threat') return false
   if (isUrlTrustedOnThisPc(url, settings)) return false
 
@@ -752,12 +828,46 @@ async function redirectIfHardBlocked(tabId: number, url: string, report: ScanRep
     const userBlocked =
       domainMatchesList(host, settings.blocklist) ||
       settings.userOverrides[cleanUrl]?.severity === 'threat'
-    if (isReputablePlatform(host) && !userBlocked) return false
+    if (isReputablePlatform(host) && !userBlocked && !report.confirmedThreat) return false
   } catch {
     // Fall through to the normal block path for malformed URLs.
   }
 
+  const popup = popupTargets.get(tabId)
+  if (popup && popup.expiresAt > Date.now()) {
+    blockedPopupTabs.add(tabId)
+    try {
+      await chrome.tabs.remove(tabId)
+    } catch {
+      blockedPopupTabs.delete(tabId)
+    }
+    if (blockedPopupTabs.has(tabId)) {
+      const notificationId = `nova-popup-${tabId}-${Date.now()}`
+      try {
+        chrome.notifications.create(
+          notificationId,
+          {
+            type: 'basic',
+            iconUrl: chrome.runtime.getURL('icons/icon128.png'),
+            title: 'NOVA blocked a suspicious popup',
+            message: `Stopped an unsafe redirect to ${hostnameOf(url) || 'a suspicious site'}.`,
+            priority: 2,
+          },
+          () => {
+            void chrome.runtime.lastError
+          },
+        )
+      } catch {
+        // The popup is already closed; notification failure does not undo the block.
+      }
+      return true
+    }
+  } else if (popup) {
+    popupTargets.delete(tabId)
+  }
+
   await syncDnrBlockRule(url, report, settings)
+  if (tabScanVersions.get(tabId) !== version) return false
   const blockedUrl = buildBlockedPageUrl(report, url)
   try {
     await chrome.tabs.update(tabId, { url: blockedUrl })
@@ -768,31 +878,41 @@ async function redirectIfHardBlocked(tabId: number, url: string, report: ScanRep
   }
 }
 
-async function evaluateTabUrl(tabId: number, url: string, force = false): Promise<ScanReport> {
+async function evaluateTabUrl(tabId: number, url: string, force = false, automatic = false): Promise<ScanReport> {
+  const version = ++nextScanVersion
+  tabScanVersions.set(tabId, version)
+  tabScanUrls.set(tabId, normalizePageUrl(url))
+  const current = (): boolean => tabScanVersions.get(tabId) === version
   const settings = await loadSettings()
   const cleanUrl = normalizePageUrl(url)
 
   const localReport = analyzeUrlLocally(url, settings)
+  if (!current() || automatic && !settings.autoScanPages) return localReport
   tabPageReports.set(tabId, localReport)
   tabLatestReports.set(tabId, localReport)
   await updateActionBadge(tabId, localReport.severity)
+  if (!current()) return localReport
 
   if (await redirectIfHardBlocked(tabId, url, localReport, settings)) {
     return localReport
   }
 
   const bypassedUrls = await getBypassedUrls()
+  if (!current()) return localReport
   const bypassed = bypassedUrls.includes(cleanUrl)
   await sendToTab(tabId, { type: 'SHOW_REPORT', report: localReport, pageReport: localReport, bypassed })
+  if (!current()) return localReport
 
   const cached = !force ? urlCache.get(cleanUrl) : undefined
   if (cached && cached.expiresAt > Date.now() && !isUrlTrustedOnThisPc(url, settings)) {
     tabPageReports.set(tabId, cached.report)
     tabLatestReports.set(tabId, cached.report)
     await updateActionBadge(tabId, cached.report.severity)
+    if (!current()) return cached.report
     if (await redirectIfHardBlocked(tabId, url, cached.report, settings)) {
       return cached.report
     }
+    if (!current()) return cached.report
     await sendToTab(tabId, { type: 'SHOW_REPORT', report: cached.report, pageReport: cached.report, bypassed })
     return cached.report
   }
@@ -800,20 +920,23 @@ async function evaluateTabUrl(tabId: number, url: string, force = false): Promis
   let pending = !force ? inFlightUrlScans.get(cleanUrl) : undefined
   if (!pending) {
     pending = scanUrlHybrid(url, settings).finally(() => {
-      inFlightUrlScans.delete(cleanUrl)
+      if (inFlightUrlScans.get(cleanUrl) === pending) inFlightUrlScans.delete(cleanUrl)
     })
     inFlightUrlScans.set(cleanUrl, pending)
   }
 
   const fullReport = await pending
   urlCache.set(cleanUrl, { report: fullReport, expiresAt: Date.now() + CACHE_TTL_MS })
+  if (!current()) return fullReport
   tabPageReports.set(tabId, fullReport)
   tabLatestReports.set(tabId, fullReport)
   await updateActionBadge(tabId, fullReport.severity)
+  if (!current()) return fullReport
 
   if (await redirectIfHardBlocked(tabId, url, fullReport, settings)) {
     return fullReport
   }
+  if (!current()) return fullReport
 
   await sendToTab(tabId, { type: 'SHOW_REPORT', report: fullReport, pageReport: fullReport, bypassed })
   return fullReport
@@ -837,8 +960,14 @@ async function ensureOffscreenDocument(): Promise<void> {
         reasons: ['WORKERS' as chrome.offscreen.Reason],
         justification: 'Run local ONNX Vision Transformer AI image detection',
       })
-      .catch(() => {
-        // Ignore already-exists race condition
+      .catch(async (error: unknown) => {
+        if (!(error instanceof Error) || !/single offscreen document/i.test(error.message)) throw error
+        if (!('getContexts' in chrome.runtime)) throw error
+        const existing = await chrome.runtime.getContexts({
+          contextTypes: ['OFFSCREEN_DOCUMENT' as chrome.runtime.ContextType],
+          documentUrls: [offscreenUrl],
+        })
+        if (existing.length === 0) throw error
       })
       .finally(() => {
         offscreenCreating = null
@@ -860,25 +989,32 @@ async function blobToDataUrl(blob: Blob): Promise<string> {
 
 async function classifyWithNeuralOffscreen(
   imageSource: string,
-): Promise<{ artificialScore: number; humanScore: number; modelName: string } | undefined> {
+): Promise<{
+  result?: { artificialScore: number; humanScore: number; modelName: string }
+  error?: string
+}> {
   try {
     await ensureOffscreenDocument()
     const reply = (await chrome.runtime.sendMessage({
       type: 'OFFSCREEN_CLASSIFY_IMAGE',
       imageSource,
-    })) as { ok?: boolean; artificialScore?: number; humanScore?: number; modelName?: string } | undefined
+    })) as
+      | { ok?: boolean; artificialScore?: number; humanScore?: number; modelName?: string; error?: string }
+      | undefined
 
     if (reply?.ok && typeof reply.artificialScore === 'number' && typeof reply.humanScore === 'number') {
       return {
-        artificialScore: reply.artificialScore,
-        humanScore: reply.humanScore,
-        modelName: reply.modelName || 'SMOGY Swin Vision Transformer (ONNX)',
+        result: {
+          artificialScore: reply.artificialScore,
+          humanScore: reply.humanScore,
+          modelName: reply.modelName || `${AI_IMAGE_MODEL_LABEL} (ONNX)`,
+        },
       }
     }
-  } catch {
-    // Fall back gracefully to pixel + metadata forensics if offscreen inference is unavailable.
+    return { error: reply?.error || 'The local image model did not return a result.' }
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : 'The local image model could not start.' }
   }
-  return undefined
 }
 
 async function decodeAndAnalyzeMedia(media: RightClickMediaContext): Promise<ScanReport> {
@@ -913,7 +1049,7 @@ async function decodeAndAnalyzeMedia(media: RightClickMediaContext): Promise<Sca
     throw new Error('No image, thumbnail, or video frame was found under the cursor.')
   }
 
-  const [bitmap, neuralResult] = await Promise.all([
+  const [bitmap, neural] = await Promise.all([
     createImageBitmap(blob),
     classifyWithNeuralOffscreen(offscreenSource),
   ])
@@ -935,9 +1071,12 @@ async function decodeAndAnalyzeMedia(media: RightClickMediaContext): Promise<Sca
       previewUrl,
       width: bitmap.width,
       height: bitmap.height,
+      pixelWidth: w,
+      pixelHeight: h,
       bytes,
       rgba: imageData.data,
-      ...(neuralResult ? { neuralResult } : {}),
+      ...(neural.result ? { neuralResult: neural.result } : {}),
+      ...(neural.error ? { neuralError: neural.error } : {}),
     })
   } finally {
     bitmap.close()
@@ -982,9 +1121,18 @@ async function handleRequest(
     }
 
     case 'SCAN_PAGE': {
+      const version = sender.tab?.id === undefined ? undefined : tabScanVersions.get(sender.tab.id)
       const settings = await loadSettings()
       const senderTabId = sender.tab?.id
       if (typeof senderTabId === 'number') {
+        const tab = await chrome.tabs.get(senderTabId)
+        if (sender.frameId !== 0 || !sender.url || !tab.url ||
+            normalizePageUrl(sender.url) !== normalizePageUrl(request.url) ||
+            normalizePageUrl(tab.url) !== normalizePageUrl(request.url) ||
+            tabScanVersions.get(senderTabId) !== version ||
+            (tabScanUrls.has(senderTabId) && tabScanUrls.get(senderTabId) !== normalizePageUrl(request.url))) {
+          return { ok: false, error: 'Ignored an inspection from a previous page.' }
+        }
         const report = await evaluateTabUrl(senderTabId, request.url, Boolean(request.force))
         return { ok: true, report }
       }
@@ -1001,8 +1149,17 @@ async function handleRequest(
     case 'SCAN_DOM_SIGNALS': {
       const tabId = sender.tab?.id
       if (typeof tabId !== 'number') return { ok: false, error: 'Missing tab ID.' }
+      const version = tabScanVersions.get(tabId)
       const settings = await loadSettings()
       if (!settings.autoScanPages) return { ok: false, error: 'Auto-scan disabled.' }
+      const tab = await chrome.tabs.get(tabId)
+      if (sender.frameId !== 0 || !sender.url || !tab.url ||
+          normalizePageUrl(sender.url) !== normalizePageUrl(request.signals.url) ||
+          normalizePageUrl(tab.url) !== normalizePageUrl(request.signals.url) ||
+          tabScanVersions.get(tabId) !== version ||
+          (tabScanUrls.has(tabId) && tabScanUrls.get(tabId) !== normalizePageUrl(request.signals.url))) {
+        return { ok: false, error: 'Ignored an inspection from a previous page.' }
+      }
 
       const domReport = analyzeDomSignals(request.signals, settings)
       if (!domReport) {
@@ -1023,11 +1180,13 @@ async function handleRequest(
         tabPageReports.set(tabId, merged)
         tabLatestReports.set(tabId, merged)
         await updateActionBadge(tabId, merged.severity)
+        if (tabScanVersions.get(tabId) !== version) return { ok: true, report: merged }
 
         if (await redirectIfHardBlocked(tabId, request.signals.url, merged, settings)) {
           return { ok: true, report: merged }
         }
         const bypassed = (await getBypassedUrls()).includes(normalizePageUrl(request.signals.url))
+        if (tabScanVersions.get(tabId) !== version) return { ok: true, report: merged }
         await sendToTab(tabId, { type: 'SHOW_REPORT', report: merged, pageReport: merged, bypassed })
         return { ok: true, report: merged }
       }
@@ -1184,13 +1343,22 @@ chrome.runtime.onStartup.addListener(() => {
   void refreshProtectionRules()
 })
 
+chrome.webNavigation.onCreatedNavigationTarget.addListener((details) => {
+  const expiresAt = Date.now() + POPUP_SCAN_WINDOW_MS
+  popupTargets.set(details.tabId, { expiresAt })
+  setTimeout(() => {
+    if (popupTargets.get(details.tabId)?.expiresAt === expiresAt) popupTargets.delete(details.tabId)
+  }, POPUP_SCAN_WINDOW_MS)
+})
+
 chrome.webNavigation.onBeforeNavigate.addListener((details) => {
-  if (details.frameId !== 0 || !isHttpUrl(details.url)) return
-  void (async () => {
-    const settings = await loadSettings()
-    if (!settings.autoScanPages) return
-    await evaluateTabUrl(details.tabId, details.url)
-  })()
+  if (details.frameId !== 0) return
+  if (!isHttpUrl(details.url)) {
+    tabScanVersions.set(details.tabId, ++nextScanVersion)
+    tabScanUrls.delete(details.tabId)
+    return
+  }
+  void evaluateTabUrl(details.tabId, details.url, false, true).catch(() => {})
 })
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
@@ -1198,17 +1366,22 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   const url = changeInfo.url ?? tab.url
   if (!url || !isHttpUrl(url)) return
 
-  void (async () => {
-    const settings = await loadSettings()
-    if (!settings.autoScanPages) return
-    await evaluateTabUrl(tabId, url)
-  })()
+  void evaluateTabUrl(tabId, url, false, true).catch(() => {})
 })
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  tabScanVersions.delete(tabId)
+  tabScanUrls.delete(tabId)
   tabPageReports.delete(tabId)
   tabLatestReports.delete(tabId)
   tabRightClickMedia.delete(tabId)
+  popupTargets.delete(tabId)
+  blockedPopupTabs.delete(tabId)
+})
+
+chrome.webNavigation.onHistoryStateUpdated.addListener((details) => {
+  if (details.frameId !== 0 || !isHttpUrl(details.url)) return
+  void evaluateTabUrl(details.tabId, details.url, false, true).catch(() => {})
 })
 
 function extractYoutubeThumbFromUrl(rawUrl: string): string | undefined {

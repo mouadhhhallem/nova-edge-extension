@@ -22,6 +22,45 @@ test('detects AI generator metadata signatures like ComfyUI and Midjourney', () 
   assert.ok(report.aiImage?.detectedGenerator?.includes('ComfyUI'))
 })
 
+test('reports when neural inference fails and the scan falls back to local forensics', () => {
+  const report = buildAiImageScanReport({
+    sourceType: 'image',
+    width: 64,
+    height: 64,
+    rgba: new Uint8ClampedArray(64 * 64 * 4).fill(128),
+    neuralError: 'Model download failed.',
+  })
+
+  assert.ok(report.aiImage?.signals.some((signal) => signal.includes('Neural AI model unavailable')))
+  assert.ok(report.findings.some((finding) => finding.title.includes('Model download failed')))
+  assert.equal(report.aiImage?.metrics.neuralScore, undefined)
+})
+
+test('analyzes downscaled pixels while reporting the source image dimensions', () => {
+  const width = 32
+  const height = 24
+  const rgba = new Uint8ClampedArray(width * height * 4)
+  for (let i = 0; i < width * height; i++) {
+    const offset = i * 4
+    rgba[offset] = (i * 17) % 256
+    rgba[offset + 1] = (i * 31) % 256
+    rgba[offset + 2] = (i * 47) % 256
+    rgba[offset + 3] = 255
+  }
+
+  const report = buildAiImageScanReport({
+    sourceType: 'image',
+    width: 1000,
+    height: 667,
+    pixelWidth: width,
+    pixelHeight: height,
+    rgba,
+  })
+
+  assert.equal(report.aiImage?.dimensions, '1000x667')
+  assert.ok(!report.aiImage?.signals.includes('Image too small for high-confidence pixel forensics'))
+})
+
 test('pixel forensics scores ultra-smooth synthetic gradients higher AI likelihood than noisy camera grain', () => {
   const w = 64
   const h = 64

@@ -360,12 +360,19 @@ export function buildAiImageScanReport(params: {
   previewUrl?: string
   width: number
   height: number
+  pixelWidth?: number
+  pixelHeight?: number
   bytes?: Uint8Array
   rgba: Uint8ClampedArray
   neuralResult?: { artificialScore: number; humanScore: number; modelName: string }
+  neuralError?: string
 }): ScanReport {
   const meta = params.bytes ? inspectImageBinaryMetadata(params.bytes) : null
-  const pixel = analyzeRgbaPixels(params.rgba, params.width, params.height)
+  const pixel = analyzeRgbaPixels(
+    params.rgba,
+    params.pixelWidth ?? params.width,
+    params.pixelHeight ?? params.height,
+  )
 
   const dimKey = `${params.width}x${params.height}`
   const isAiNativeDim = AI_NATIVE_DIMS.has(dimKey)
@@ -412,9 +419,13 @@ export function buildAiImageScanReport(params: {
         `${params.neuralResult.modelName}: ${neuralScore}% artificial / ${clamp100(params.neuralResult.humanScore * 100)}% real`,
       ]
     : []
+  const neuralWarning = params.neuralError?.trim()
+    ? `Neural AI model unavailable: ${params.neuralError.trim().slice(0, 200)}. Pixel and metadata analysis used instead.`
+    : undefined
 
   const allSignals = [
     ...neuralSignals,
+    ...(neuralWarning ? [neuralWarning] : []),
     ...(meta?.signals ?? []),
     ...pixel.signals,
     ...(isAiNativeDim ? [`Dimensions (${dimKey}) match common diffusion output grid`] : []),
