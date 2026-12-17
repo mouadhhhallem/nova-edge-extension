@@ -30,7 +30,14 @@ try {
       const completed = text.match(/Completed: (\d+) blocked and (\d+) accessible from (\d+) checks\./)?.[0]
       const score = text.match(/OVERALL PROTECTION SCORE\s+(\d+)%/)?.[1]
       const weak = text.match(/Weakest module: ([^.]+)/)?.[1]
-      return { completed, score, weak, excerpt: text.slice(text.indexOf('DIAGNOSTIC REPORT'), text.indexOf('DETAILED RESULTS')) }
+      const accessibleRows = [...document.querySelectorAll('.adblockHostDiv[data-status="accessible"]')]
+        .map((row) => ({
+          label: row.dataset.label,
+          category: row.dataset.category,
+          group: row.dataset.group,
+          type: row.dataset.type,
+        }))
+      return { completed, score, weak, accessibleRows }
     })
     console.log('SUPERADBLOCKTEST', JSON.stringify(benchmark))
   }

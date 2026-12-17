@@ -5,20 +5,34 @@
   if (window[marker]) return
   window[marker] = true
 
-  const stripPlayerAds = (value, depth = 0) => {
-    if (!value || typeof value !== 'object' || depth > 12) return value
+  const parse = JSON.parse
+  const adFields = new Set(['adPlacements', 'adSlots', 'playerAds', 'adBreakHeartbeatParams', 'adBreakParams', 'adConfig'])
+  const adRenderers = new Set([
+    'adSlotRenderer', 'displayAdRenderer', 'inFeedAdLayoutRenderer',
+    'promotedSparklesWebRenderer', 'promotedSparklesTextSearchRenderer',
+    'promotedVideoRenderer', 'compactPromotedVideoRenderer',
+    'actionCompanionAdRenderer', 'companionAdRenderer',
+    'playerLegacyDesktopWatchAdsRenderer', 'adsEngagementPanelContentRenderer',
+    'mastheadAdRenderer', 'mealbarPromoRenderer', 'premiumUpsellRenderer',
+  ])
+  const isAd = (value) => value && typeof value === 'object' && Object.keys(value).some((key) => adRenderers.has(key))
+  const stripPlayerAds = (value, depth = 0, seen = new WeakSet()) => {
+    if (!value || typeof value !== 'object' || depth > 40 || seen.has(value)) return value
+    seen.add(value)
     try {
       if (Array.isArray(value)) {
-        for (const item of value) stripPlayerAds(item, depth + 1)
+        for (let i = value.length - 1; i >= 0; i--) {
+          if (isAd(value[i])) value.splice(i, 1)
+          else stripPlayerAds(value[i], depth + 1, seen)
+        }
         return value
       }
-      for (const key of ['adPlacements', 'adSlots', 'playerAds', 'adBreakHeartbeatParams']) delete value[key]
-      if (value.playerConfig && typeof value.playerConfig === 'object') delete value.playerConfig.adConfig
-      // /next and playlist responses nest player data. Never remove streamingData,
-      // captions, playabilityStatus, trackingParams, or unrelated "ad" text.
-      for (const key of ['playerResponse', 'player', 'response', 'responses']) {
-        if (value[key] && typeof value[key] === 'object') stripPlayerAds(value[key], depth + 1)
-        else if (key === 'playerResponse' && typeof value[key] === 'string') value[key] = stripResponseText(value[key])
+      for (const key of Object.keys(value)) {
+        if (adFields.has(key) || adRenderers.has(key)) delete value[key]
+        else if (value[key] && typeof value[key] === 'object') stripPlayerAds(value[key], depth + 1, seen)
+        else if (['playerResponse', 'player_response', 'raw_player_response'].includes(key) && typeof value[key] === 'string') {
+          value[key] = stripResponseText(value[key])
+        }
       }
     } catch {
       // Preserve frozen or unexpected responses.
@@ -29,7 +43,7 @@
     try {
       const parsed = new URL(String(url), location.href)
       return /(^|\.)(?:youtube\.com|youtube-nocookie\.com)$/i.test(parsed.hostname) &&
-        /^(?:\/youtubei\/v1\/(?:player|next)|\/get_watch)(?:\/|$)/i.test(parsed.pathname)
+        /^(?:\/youtubei\/v1\/(?:player|next|browse|reel\/reel_item_watch)|\/get_watch)(?:\/|$)/i.test(parsed.pathname)
     } catch {
       return false
     }
@@ -38,7 +52,7 @@
     if (typeof text !== 'string') return text
     const prefix = text.match(/^\)\]\}'(?:,)?\s*/)?.[0] ?? ''
     try {
-      const data = JSON.parse(text.slice(prefix.length))
+      const data = parse(text.slice(prefix.length))
       const before = JSON.stringify(data)
       const after = JSON.stringify(stripPlayerAds(data))
       return before === after ? text : prefix + after
@@ -46,15 +60,32 @@
       return text
     }
   }
+  for (const name of ['ytInitialPlayerResponse', 'ytInitialData', 'ytplayer']) {
+    try {
+      let initial = stripPlayerAds(window[name])
+      Object.defineProperty(window, name, {
+        configurable: true,
+        get: () => initial,
+        set: (value) => { initial = stripPlayerAds(value) },
+      })
+    } catch {
+      // YouTube may have defined a non-configurable field already.
+    }
+  }
+  // Covers JSON.parse bootstrap paths and SPA payloads that bypass global setters.
+  // Limit this hook to recognizable YouTube response envelopes.
   try {
-    let initial = stripPlayerAds(window.ytInitialPlayerResponse)
-    Object.defineProperty(window, 'ytInitialPlayerResponse', {
-      configurable: true,
-      get: () => initial,
-      set: (value) => { initial = stripPlayerAds(value) },
-    })
+    JSON.parse = function () {
+      const value = parse.apply(this, arguments)
+      if (value && typeof value === 'object' &&
+        ((value.videoDetails && (value.playabilityStatus || value.streamingData)) ||
+         (value.responseContext && (value.contents || value.playerResponse || value.onResponseReceivedActions)))) {
+        return stripPlayerAds(value)
+      }
+      return value
+    }
   } catch {
-    // YouTube may have defined a non-configurable field already.
+    // Preserve native parsing when wrapping is unsupported.
   }
   try {
     const originalFetch = window.fetch

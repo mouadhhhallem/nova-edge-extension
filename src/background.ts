@@ -97,6 +97,7 @@ const AD_TRACKER_DOMAINS = [
   'yieldmo.com',
   '33across.com',
   'smartadserver.com',
+  'optimizely.com',
 ] as const
 
 // Additional ad/analytics/tracker endpoints (kept as subresources only).
@@ -262,6 +263,8 @@ const AD_TRACKER_EXTRA = [
   'tremorhub.com',
   'innovid.com',
   'brightcove.com',
+  'clientstream.launchdarkly.com',
+  'statdynamic.com',
 ] as const
 
 const AD_SCRIPT_PATH_FILTERS = ['/ads\\.js([?#]|$)', '/pagead\\.js([?#]|$)'] as const
@@ -272,6 +275,7 @@ const TRACKER_URL_FILTERS = [
   '||youtube.com/api/stats/ads',
   '||youtube.com/pagead/',
   '||youtube.com/ptracking',
+  '||vk.com/rtrg',
 ] as const
 const MINER_DOMAINS = [
   'coin-hive.com',
@@ -403,11 +407,23 @@ async function removeDnrRuleForUrl(url: string): Promise<void> {
   }
 }
 
-async function refreshProtectionRules(): Promise<void> {
+let protectionQueue: Promise<void> = Promise.resolve()
+
+function refreshProtectionRules(): Promise<void> {
+  const next = protectionQueue.then(applyProtectionRules)
+  protectionQueue = next.catch(() => {})
+  return next
+}
+
+async function applyProtectionRules(): Promise<void> {
   if (!chrome.declarativeNetRequest?.updateDynamicRules) return
   try {
     const settings = await loadSettings()
     await refreshMainWorldScripts(settings)
+    await chrome.declarativeNetRequest.updateEnabledRulesets({
+      enableRulesetIds: settings.adTrackerBlocking ? ['nova-community-ads'] : [],
+      disableRulesetIds: settings.adTrackerBlocking ? [] : ['nova-community-ads'],
+    })
     const existing = await chrome.declarativeNetRequest.getDynamicRules()
     const removeRuleIds = existing
       .filter((rule) => rule.id >= PROTECTION_RULE_BASE && rule.id < PROTECTION_RULE_END)
@@ -423,6 +439,17 @@ async function refreshProtectionRules(): Promise<void> {
     const addRules: chrome.declarativeNetRequest.Rule[] = []
 
     if (settings.adTrackerBlocking) {
+      // The screenshot's fake CAPTCHA assets must also be blocked inside frames
+      // served by the ad network itself, where a thirdParty-only rule misses them.
+      addRules.push({
+        id: AD_RULE_BASE + 550,
+        priority: 2,
+        action: { type: 'block' as chrome.declarativeNetRequest.RuleActionType },
+        condition: {
+          requestDomains: ['cloudpiko.com'],
+          excludedResourceTypes: ['main_frame' as chrome.declarativeNetRequest.ResourceType],
+        },
+      })
       const adDomains = [...new Set<string>([...AD_TRACKER_DOMAINS, ...AD_TRACKER_EXTRA, ...EXTRA_TRACKER_DOMAINS])]
       adDomains.forEach((domain, index) => {
         addRules.push({

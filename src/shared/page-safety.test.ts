@@ -186,6 +186,11 @@ test('YouTube skip observer follows player replacements and leaves normal video 
     assert.equal(clicks, 1)
     const video = doc.querySelector('video')!
     assert.equal(video.currentTime, 0)
+    assert.equal(video.muted, true)
+    assert.equal(video.playbackRate, 16)
+    doc.querySelector('#movie_player')!.classList.remove('ad-showing')
+    await flush()
+    assert.equal(video.muted, false)
     assert.equal(video.playbackRate, 1)
     doc.querySelector('#movie_player')!.outerHTML = '<div id="movie_player" class="ad-showing"><button class="ytp-skip-ad-button" disabled>Skip</button></div>'
     await flush()

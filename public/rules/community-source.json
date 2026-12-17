@@ -1,0 +1,10 @@
+{
+  "name": "HaGeZi Multi LIGHT",
+  "revision": "d4c05cac814b0207ed06d1fb5f79bd9bf161e263",
+  "license": "GPL-3.0",
+  "source": "https://github.com/hagezi/dns-blocklists/blob/d4c05cac814b0207ed06d1fb5f79bd9bf161e263/adblock/light.txt",
+  "sha256": "55b750cab5cff7cbc6a322e87803b966c4d9b665cd3b79b5bb39f9c6afa6cafa",
+  "modifiedBy": "NOVA: grouped domains into third-party subresource DNR rules; excluded playback and consent hosts.",
+  "domains": 91592,
+  "rules": 184
+}

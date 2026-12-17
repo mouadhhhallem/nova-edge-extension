@@ -1,6 +1,6 @@
 {
   "name": "nova-edge-extension",
-  "version": "0.3.9",
+  "version": "0.3.10",
   "private": true,
   "type": "module",
   "description": "Real-time Microsoft Edge threat shield, 3-dot status pill, blocking, message scanning, and webmail safety indicators powered by NOVA",
@@ -9,7 +9,9 @@
     "package": "npm run build && node scripts/package-zip.mjs",
     "demo": "node scripts/serve-demo.mjs",
     "test": "node --test src/shared/*.test.ts",
-    "test:browser": "node scripts/verify-browser.mjs"
+    "test:browser": "node scripts/verify-browser.mjs && node scripts/verify-privacy-network.mjs",
+    "test:live": "node scripts/verify-live-ads.mjs",
+    "filters:update": "node scripts/update-community-filters.mjs"
   },
   "keywords": [
     "edge-extension",
@@ -26,6 +28,7 @@
     "@types/node": "^26.6.12",
     "jsdom": "^31.3.0",
     "playwright-core": "^1.66.0",
+    "selfsigned": "^5.5.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.2"
   },

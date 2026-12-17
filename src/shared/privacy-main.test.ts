@@ -222,3 +222,28 @@ test('YouTube player filtering removes ad fields but preserves playback data and
   assert.equal(navigator.sendBeacon('https://tracker.example/beacon'), false)
   assert.deepEqual(beacons, ['/api/stats/qoe'])
 })
+
+test('YouTube nested feed/bootstrap filters preserve regular videos and unrelated ad text', () => {
+  const window = {
+    ytInitialData: { contents: { tabs: [{ content: { items: [
+      { adSlotRenderer: { ad: true } },
+      { richItemRenderer: { content: { videoRenderer: { videoId: 'real', title: 'this video has ads' } } } },
+      { premiumUpsellRenderer: { title: 'Premium' } },
+    ] } }] } },
+    ytplayer: { config: { args: { player_response: JSON.stringify({ adPlacements: [1], streamingData: { formats: [{ itag: 18 }] } }) } } },
+  }
+  const json = { parse: JSON.parse, stringify: JSON.stringify }
+  runInNewContext(readFileSync(new URL('../../public/youtube-main.js', import.meta.url), 'utf8'), {
+    window, JSON: json, URL, location: { hostname: 'www.youtube.com', href: 'https://www.youtube.com/watch?v=test' },
+  })
+  const items = window.ytInitialData.contents.tabs[0]!.content.items
+  assert.equal(items.length, 1)
+  assert.equal(items[0]!.richItemRenderer!.content.videoRenderer.title, 'this video has ads')
+  const config = JSON.parse(window.ytplayer.config.args.player_response)
+  assert.equal(config.adPlacements, undefined)
+  assert.equal(config.streamingData.formats[0].itag, 18)
+  const boot = json.parse(JSON.stringify({ videoDetails: { videoId: 'v' }, streamingData: { formats: [18] }, adPlacements: [1] }))
+  assert.equal(boot.adPlacements, undefined)
+  assert.deepEqual(boot.streamingData.formats, [18])
+  assert.deepEqual(json.parse('{"adPlacements":["unrelated application data"]}'), { adPlacements: ['unrelated application data'] })
+})

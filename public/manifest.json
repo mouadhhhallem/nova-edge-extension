@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "minimum_chrome_version": "119",
   "name": "NOVA — Real-Time Threat & Message Shield",
-  "version": "0.3.9",
+  "version": "0.3.10",
   "description": "Real-time 3-dot threat shield, pre-load site blocking, webmail spam/phishing dots, and neural AI image & frame detection.",
   "icons": {
     "16": "icons/icon16.png",
@@ -35,6 +35,11 @@
     "service_worker": "background.js",
     "type": "module"
   },
+  "declarative_net_request": {
+    "rule_resources": [
+      { "id": "nova-community-ads", "enabled": true, "path": "rules/community-ads.json" }
+    ]
+  },
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*"],
@@ -45,7 +50,7 @@
     {
       "matches": ["http://*/*", "https://*/*"],
       "js": ["consent-frames.js"],
-      "run_at": "document_idle",
+      "run_at": "document_start",
       "all_frames": true,
       "match_origin_as_fallback": true
     },
@@ -53,7 +58,8 @@
       "matches": ["http://*/*", "https://*/*"],
       "js": ["privacy-main.js"],
       "run_at": "document_start",
-      "all_frames": false,
+      "all_frames": true,
+      "match_origin_as_fallback": true,
       "world": "MAIN"
     },
     {

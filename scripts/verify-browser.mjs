@@ -9,7 +9,7 @@ const extension = path.resolve('dist')
 let context
 try {
   context = await chromium.launchPersistentContext(profile, {
-    executablePath: process.env.EDGE_PATH || 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    executablePath: process.env.EDGE_PATH || (process.platform === 'win32' ? 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe' : chromium.executablePath()),
     headless: true,
     args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
   })
@@ -35,6 +35,10 @@ try {
   assert(configuration.scripts.some((script) => script.id === 'nova-popup-guard' && script.allFrames))
   assert(!configuration.rules.some((rule) => rule.condition.requestDomains?.includes('redirector.googlevideo.com')))
   assert(!configuration.rules.some((rule) => rule.condition.requestDomains?.includes('cdn.cookielaw.org')))
+  for (const host of ['optimizely.com', 'clientstream.launchdarkly.com', 'statdynamic.com']) {
+    assert(configuration.rules.some((rule) => rule.condition.requestDomains?.includes(host)), `missing tracker rule for ${host}`)
+  }
+  assert(configuration.rules.some((rule) => rule.condition.urlFilter === '||vk.com/rtrg'))
   let threatPageScriptRan = false
   await page.exposeFunction('reportThreatPageScript', () => { threatPageScriptRan = true })
   const threatTabId = await worker.evaluate(async () => (await chrome.tabs.query({ active: true, currentWindow: true }))[0]?.id)
@@ -103,6 +107,22 @@ try {
   })
   await page.waitForFunction(() => document.querySelector('iframe')?.contentWindow?.blocked === true)
 
+  const deceptive = `<div class="pl-ca0843f2a5e7d293c826930890ccf5f5" id="lure"><a target="_blank">
+    <h1>CONFIRM YOU ARE NOT A ROBOT</h1><p>Click the button</p><div>I'm not a robot</div>
+    <img src="https://cdn.cloudpiko.com/sb/notifications/utility/default/robot/333111/img/banner.png"></a></div>`
+  await page.evaluate((markup) => {
+    document.body.insertAdjacentHTML('beforeend', markup)
+    const frame = document.createElement('iframe')
+    frame.id = 'privacy-frame'
+    frame.srcdoc = `${markup}<div id="cookie-banner">Cookies <button id="reject">Reject all</button></div><script>document.querySelector('#reject').onclick=()=>{window.rejected=true;document.querySelector('#cookie-banner').remove()}<\/script>`
+    document.body.append(frame)
+  }, deceptive)
+  await page.waitForFunction(() => document.querySelector('#lure')?.style.display === 'none')
+  await page.waitForFunction(() => {
+    const frame = document.querySelector('#privacy-frame')?.contentWindow
+    return frame?.document.querySelector('#lure')?.style.display === 'none' && frame.rejected === true && frame.navigator.globalPrivacyControl === true
+  })
+
   // Real YouTube origin with deterministic player payloads; no external ads/accounts.
   await context.route('https://www.youtube.com/watch?v=nova-fixture', (route) => route.fulfill({
     contentType: 'text/html', body: `<!doctype html><div id="movie_player"><video></video><button class="ytp-skip-ad-button">Skip</button></div>
@@ -130,6 +150,35 @@ try {
   })
   assert.equal(result.adPlacements, undefined)
   assert.equal(result.videoDetails.videoId, 'fetched')
+  // Real media metadata crosses extension worlds; page-defined mock properties do not.
+  const audio = Buffer.alloc(44 + 3 * 8000 * 2)
+  audio.write('RIFF'); audio.writeUInt32LE(audio.length - 8, 4); audio.write('WAVEfmt ', 8)
+  audio.writeUInt32LE(16, 16); audio.writeUInt16LE(1, 20); audio.writeUInt16LE(1, 22)
+  audio.writeUInt32LE(8000, 24); audio.writeUInt32LE(16000, 28)
+  audio.writeUInt16LE(2, 32); audio.writeUInt16LE(16, 34); audio.write('data', 36); audio.writeUInt32LE(audio.length - 44, 40)
+  await context.route('https://www.youtube.com/nova-ad.wav', (route) => route.fulfill({ contentType: 'audio/wav', body: audio }))
+  await page.evaluate(async () => {
+    const player = document.querySelector('#movie_player')
+    player.classList.remove('ad-showing')
+    player.innerHTML = '<video></video>'
+    const video = player.querySelector('video')
+    await new Promise((resolve, reject) => {
+      video.oncanplay = resolve
+      video.onerror = () => reject(new Error('Ad media fixture failed to load'))
+      video.src = '/nova-ad.wav'
+      video.load()
+    })
+    video.playbackRate = 1.25
+    player.classList.add('ad-showing')
+  })
+  await page.waitForFunction(() => document.querySelector('video').muted && document.querySelector('video').playbackRate === 16)
+  await page.evaluate(() => document.querySelector('#movie_player').classList.remove('ad-showing'))
+  try {
+    await page.waitForFunction(() => !document.querySelector('video').muted && document.querySelector('video').playbackRate === 1.25, null, { timeout: 3000 })
+  } catch (error) {
+    const state = await page.evaluate(() => ({ muted: document.querySelector('video').muted, rate: document.querySelector('video').playbackRate, classes: document.querySelector('#movie_player').className }))
+    throw new Error(`Ad playback restore failed: ${JSON.stringify(state)}`, { cause: error })
+  }
   await page.goto(`chrome-extension://${new URL(worker.url()).host}/options.html`)
   const disabled = await page.evaluate(() => chrome.runtime.sendMessage({
     type: 'UPDATE_SETTINGS', patch: { popupBlocking: false, adTrackerBlocking: false },
@@ -139,7 +188,7 @@ try {
   await page.goto('https://www.youtube.com/watch?v=nova-fixture')
   assert.deepEqual(await page.evaluate(() => window.ytInitialPlayerResponse.adPlacements), [1])
   assert.equal(await page.evaluate(() => Boolean(window[Symbol.for('nova.popupGuard')])), false)
-  console.log(`Edge integration passed: ${configuration.rules.length} network rules; GitHub content, consent, popup frames, stale inspections, YouTube response/player replacement, settings toggles.`)
+  console.log(`Edge integration passed: ${configuration.rules.length} dynamic rules; fake CAPTCHA and cookie/GPC protection in frames, GitHub content, popups, stale inspections, YouTube response/player replacement and unskippable ad fallback, settings toggles.`)
 } finally {
   await context?.close()
   await rm(profile, { recursive: true, force: true })

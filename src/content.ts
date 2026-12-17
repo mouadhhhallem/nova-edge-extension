@@ -3,6 +3,7 @@ import { labelForSeverity, toneForSeverity } from './shared/severity.ts'
 import { loadSettings } from './shared/storage.ts'
 import { getScamActionContext, isAdblockWall, observeCookieConsent } from './shared/page-safety.ts'
 import { observeYoutubeAds } from './shared/youtube-dom.ts'
+import { observeDeceptiveAds } from './shared/deceptive-ads.ts'
 import type {
   DomScanSignals,
   ExtensionEvent,
@@ -424,6 +425,7 @@ async function initNovaContentShield(): Promise<void> {
     const cleanups: Array<() => void> = []
     if (settings.adTrackerBlocking) {
       applyCosmeticAdHiding()
+      cleanups.push(observeDeceptiveAds(document))
       cleanups.push(() => document.getElementById('nova-cosmetic-ads')?.remove())
       if (/(^|\.)(?:youtube\.com|youtube-nocookie\.com)$/i.test(window.location.hostname)) cleanups.push(observeYoutubeAds(document))
     }

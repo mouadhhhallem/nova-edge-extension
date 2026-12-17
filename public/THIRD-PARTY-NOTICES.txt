@@ -1,0 +1,11 @@
+NOVA's application source is MIT licensed.
+
+The separate community blocklist data in rules/community-ads.json is derived
+from HaGeZi Multi LIGHT, copyright Gerd Zwick (HaGeZi) and contributors,
+https://github.com/hagezi/dns-blocklists, under GNU GPL version 3.
+The original source snapshot is included as rules/source/hagezi-light.txt;
+licenses/hagezi-GPL-3.0.txt contains its license. rules/community-source.json
+identifies the exact upstream revision, checksum and modifications.
+The conversion source is available in scripts/update-community-filters.mjs and
+src/shared/community-rules.ts at https://github.com/mouadhhhallem/nova-edge-extension.
+The blocklist remains separately licensed under GPL-3.0.
