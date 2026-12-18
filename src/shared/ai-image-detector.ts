@@ -9,15 +9,20 @@ type MetadataInspection = {
 }
 
 const AI_METADATA_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp; strong?: boolean }> = [
-  { label: 'C2PA / Content Credentials AI Provenance', regex: /trainedAlgorithmicMedia|compositeWithTrainedAlgorithmicMedia/i, strong: true },
-  { label: 'ComfyUI Workflow Graph', regex: /"class_type"\s*:\s*"KSampler"|"ckpt_name"|ComfyUI/i, strong: true },
+  { label: 'C2PA / Content Credentials AI Provenance', regex: /trainedAlgorithmicMedia|compositeWithTrainedAlgorithmicMedia|digitalSourceType[^a-z0-9]{0,12}[^"]{0,40}algorithmicMedia/i, strong: true },
+  { label: 'ComfyUI Workflow Graph', regex: /"class_type"\s*:\s*"KSampler"|"ckpt_name"|"class_type"\s*:\s*"(?:CheckpointLoader|LoraLoader|VAELoader)|ComfyUI/i, strong: true },
   { label: 'Stable Diffusion / Automatic1111 Parameters', regex: /Steps:\s*\d+,\s*Sampler:|Negative prompt:|CFG scale:/i, strong: true },
+  { label: 'AI Generation JSON Parameters', regex: /"negative_prompt"\s*:|"prompt"\s*:\s*"[^"]+"[^}]{0,500}"(?:sampler_name|scheduler|guidance_scale|cfg_scale|steps|seed)"|"scheduler"\s*:\s*"(?:euler|dpm|ddim|k_[a-z_]+)"/i, strong: true },
+  { label: 'Stable Diffusion / SDXL Checkpoint', regex: /\b(?:sd_xl|sdxl|stable[- ]diffusion|v1-5-pruned|sd15|dreamshaper|juggernaut|realisticvision|Fooocus|SD\.Next)\b/i, strong: true },
   { label: 'Midjourney', regex: /\bMidjourney\b|--v\s*[4567](\.\d)?\b|--ar\s+\d+:\d+/i, strong: true },
   { label: 'OpenAI / DALL-E / Sora', regex: /\b(DALL[-· ]?E|OpenAI|ChatGPT Image|Sora)\b/i, strong: true },
-  { label: 'Google Imagen / SynthID Metadata', regex: /\b(Imagen|Google AI|Made with Google AI)\b/i, strong: true },
-  { label: 'Adobe Firefly', regex: /\bAdobe Firefly\b/i, strong: true },
+  { label: 'Microsoft Bing Image Creator / Designer', regex: /\b(Bing Image Creator|Microsoft Designer|DALL-E 3)\b/i, strong: true },
+  { label: 'Google Imagen / SynthID Metadata', regex: /\b(Imagen|Google AI|Made with Google AI|SynthID|Gemini Image)\b/i, strong: true },
+  { label: 'Adobe Firefly / Generative Fill', regex: /\b(Adobe Firefly|Firefly Image|Generative Fill)\b/i, strong: true },
   { label: 'Flux / Black Forest Labs', regex: /\b(FLUX\.1|Black Forest Labs)\b/i, strong: true },
-  { label: 'Kling / Runway / Pika / Ideogram / Leonardo', regex: /\b(Kling AI|RunwayML|Pika Labs|Ideogram|Leonardo\.Ai|NovelAI|DreamStudio|Civitai)\b/i, strong: true },
+  { label: 'Kling / Runway / Pika / Ideogram / Leonardo', regex: /\b(Kling AI|RunwayML|Pika Labs|Ideogram|Leonardo\.Ai|NovelAI|DreamStudio|Civitai|Recraft|Playground AI|Krea AI)\b/i, strong: true },
+  { label: 'Qwen / Wan / Seedream / Hunyuan', regex: /\b(Qwen[- ]Image|Wan2\.\d|Seedream|HunyuanImage|Kolors)\b/i, strong: true },
+  { label: 'Meta AI / Grok / xAI', regex: /\b(Meta AI|Imagine with Meta|Grok|xAI)\b/i, strong: true },
   { label: 'Generic AI Tag', regex: /\b(AI[- ]generated|Made with AI|Generative AI|Stable Diffusion)\b/i, strong: true },
 ]
 
@@ -67,9 +72,12 @@ export function inspectImageBinaryMetadata(bytes: Uint8Array): MetadataInspectio
   const signals: string[] = []
   let c2paDetected = false
 
+  // Keep the C2PA container signal distinct from an AI-provenance assertion.
   if (/c2pa|jumb|caBX/i.test(combined)) {
-    c2paDetected = true
-    signals.push('C2PA Content Credentials container present')
+    if (!aiGeneratorHits.some((hit) => hit.includes('C2PA'))) {
+      c2paDetected = true
+      signals.push('C2PA Content Credentials container present (AI provenance not asserted)')
+    }
   }
 
   for (const entry of AI_METADATA_PATTERNS) {
@@ -165,8 +173,6 @@ export function analyzeRgbaPixels(
 
   const total = width * height
   const luma = new Float64Array(total)
-  const cbArr = new Float64Array(total)
-  const crArr = new Float64Array(total)
 
   let highSatCount = 0
   for (let i = 0; i < total; i++) {
@@ -175,8 +181,6 @@ export function analyzeRgbaPixels(
     const g = rgba[o + 1]!
     const b = rgba[o + 2]!
     luma[i] = 0.299 * r + 0.587 * g + 0.114 * b
-    cbArr[i] = -0.1687 * r - 0.3313 * g + 0.5 * b
-    crArr[i] = 0.5 * r - 0.4187 * g - 0.0813 * b
 
     const maxC = Math.max(r, g, b)
     const minC = Math.min(r, g, b)
@@ -226,11 +230,11 @@ export function analyzeRgbaPixels(
   const nyqSpike =
     avgMag[halfNyqIdx]! / Math.max(1e-6, avgMag[halfNyqIdx - 1] ?? 1)
 
-  let spectrumScore = 42
-  if (highRatio < 0.085) spectrumScore += 28
-  else if (highRatio < 0.14) spectrumScore += 14
-  else if (highRatio > 0.28) spectrumScore -= 14
-  if (qSpike > 1.38 || nyqSpike > 1.45) spectrumScore += 24
+  let spectrumScore = 50
+  if (highRatio < 0.085) spectrumScore += 14
+  else if (highRatio < 0.14) spectrumScore += 8
+  else if (highRatio > 0.32) spectrumScore -= 10
+  if (qSpike > 1.38 || nyqSpike > 1.45) spectrumScore += 25
   spectrumScore = clamp100(spectrumScore)
 
   // 2) Spatial Noise Residual & Shot-Noise Consistency across 12x12 patches
@@ -266,8 +270,30 @@ export function analyzeRgbaPixels(
   }
 
   const sortedVars = [...blockVars].sort((a, b) => a - b)
-  const medianNoise = sortedVars[Math.floor(sortedVars.length * 0.5)] ?? 0
-  const lowNoiseFloor = sortedVars[Math.floor(sortedVars.length * 0.15)] ?? 0
+  const quantile = (p: number): number => sortedVars[Math.floor(sortedVars.length * p)] ?? 0
+  const lowNoiseFloor = quantile(0.15)
+  const medianNoise = quantile(0.5)
+  const highNoise = quantile(0.85)
+
+  // Full-resolution neighbour luma difference: separates crisp high-detail
+  // synthetic renders from photos that still contain smooth/flat regions.
+  let microDiffSum = 0
+  let microDiffCount = 0
+  for (let y = 0; y < height; y++) {
+    const row = y * width
+    for (let x = 0; x < width; x++) {
+      const idx = row + x
+      if (x + 1 < width) {
+        microDiffSum += Math.abs(luma[idx + 1]! - luma[idx]!)
+        microDiffCount++
+      }
+      if (y + 1 < height) {
+        microDiffSum += Math.abs(luma[idx + width]! - luma[idx]!)
+        microDiffCount++
+      }
+    }
+  }
+  const avgMicroDiff = microDiffSum / Math.max(1, microDiffCount)
 
   // Shot-noise correlation: real cameras show slight positive correlation between brightness and micro-noise in smooth patches
   let darkSum = 0
@@ -286,73 +312,124 @@ export function analyzeRgbaPixels(
   const darkAvg = darkN ? darkSum / darkN : 0
   const brightAvg = brightN ? brightSum / brightN : 0
 
-  let noiseScore = 44
-  if (lowNoiseFloor < 4.5 && medianNoise < 40) noiseScore += 28
-  else if (lowNoiseFloor < 10) noiseScore += 12
-  else if (lowNoiseFloor > 26) noiseScore -= 18
+  // Calibrated on real camera photos vs diffusion outputs: AI/diffusion images
+  // often have uniform micro-texture across almost every patch (high q15/q50
+  // floor and high median/q85 ratio), while compressed camera photos still
+  // contain flat, low-noise regions. Extremely clean low-detail surfaces point
+  // to vector/rendered/synthetic gradients; very strong grain points to a
+  // sensor-captured photo.
+  const lowNoiseRatio = lowNoiseFloor / Math.max(1, medianNoise)
+  const medianToHighRatio = medianNoise / Math.max(1, highNoise)
+  let noiseScore = 50
+  if (medianToHighRatio > 0.3) noiseScore += 18
+  else if (medianToHighRatio > 0.18) noiseScore += 14
+  else if (medianToHighRatio > 0.1) noiseScore += 8
+  else if (medianToHighRatio < 0.06) noiseScore -= 12
+
+  if (lowNoiseRatio > 0.15) noiseScore += 12
+  else if (lowNoiseRatio < 0.015) noiseScore -= 8
 
   if (darkN >= 3 && brightN >= 3 && darkAvg > brightAvg * 1.18) {
-    noiseScore += 16 // Inverted shot-noise profile typical of synthetic denoising/diffusion
+    noiseScore += 8
   }
+  if (medianNoise < 3 && avgMicroDiff < 2.5 && lowNoiseFloor < 1) {
+    // Perfectly smooth surface with no sensor grain at all (synthetic render).
+    noiseScore = Math.max(noiseScore, 80)
+  }
+  if (medianNoise > 1500) noiseScore -= 28
   noiseScore = clamp100(noiseScore)
 
-  // 3) Chroma Smoothness vs Luma Edge Sharpness + Color Grading Saturation
+  // 3) Fine-detail energy + saturation profile
   let lumaGrad = 0
-  let chromaGrad = 0
   let sampleCount = 0
   for (let y = 1; y < height - 1; y += 2) {
     for (let x = 1; x < width - 1; x += 2) {
       const idx = y * width + x
       lumaGrad += Math.abs(luma[idx + 1]! - luma[idx]!) + Math.abs(luma[idx + width]! - luma[idx]!)
-      chromaGrad +=
-        Math.abs(cbArr[idx + 1]! - cbArr[idx]!) +
-        Math.abs(crArr[idx + 1]! - crArr[idx]!)
       sampleCount++
     }
   }
 
   const avgLumaGrad = lumaGrad / Math.max(1, sampleCount)
-  const avgChromaGrad = chromaGrad / Math.max(1, sampleCount)
-  const lumaToChroma = avgLumaGrad / Math.max(0.25, avgChromaGrad)
   const highSatRatio = highSatCount / total
 
-  let textureColorScore = 40
-  if (lumaToChroma > 5.8) textureColorScore += 22
-  else if (lumaToChroma > 4.2) textureColorScore += 10
-  if (highSatRatio > 0.24) textureColorScore += 18
-  else if (highSatRatio > 0.14) textureColorScore += 9
+  let textureColorScore = 50
+  if (avgMicroDiff >= 8) textureColorScore += 14
+  else if (avgMicroDiff >= 6.5) textureColorScore += 10
+  else if (avgMicroDiff >= 5) textureColorScore += 4
+  else if (avgMicroDiff <= 3) textureColorScore -= 10
+  else if (avgMicroDiff <= 4) textureColorScore -= 5
+
+  if (avgLumaGrad >= 16) textureColorScore += 8
+  else if (avgLumaGrad >= 13) textureColorScore += 4
+  else if (avgLumaGrad < 7) textureColorScore -= 6
+
+  if (highSatRatio > 0.25) textureColorScore += 5
+  else if (highSatRatio > 0.14) textureColorScore += 2
+
+  if (medianNoise > 1500) textureColorScore -= 18
   textureColorScore = clamp100(textureColorScore)
 
   const signals: string[] = []
   if (qSpike > 1.38 || nyqSpike > 1.45) {
-    signals.push('Periodic neural decoder / upsampling spikes detected in frequency spectrum')
-  } else if (highRatio < 0.09) {
-    signals.push('High-frequency detail roll-off resembles diffusion synthesis')
-  } else {
-    signals.push('Natural high-frequency optical/sensor spectrum distribution')
+    signals.push('Periodic neural-decoder / upsampling spikes in frequency spectrum')
+  } else if (highRatio < 0.085) {
+    signals.push('Lower high-frequency detail density in the frequency spectrum')
   }
 
-  if (lowNoiseFloor < 4.5 && medianNoise < 40) {
-    signals.push('Synthetic ultra-smooth noise floor in flat regions (lacks sensor grain)')
-  } else if (lowNoiseFloor > 24) {
-    signals.push('Consistent natural sensor/grain noise residual across image patches')
+  if (medianNoise < 3 && avgMicroDiff < 2.5 && lowNoiseFloor < 1) {
+    signals.push('Perfectly smooth micro-texture with almost no sensor grain (rendered or heavily denoised)')
+  } else if (noiseScore >= 64) {
+    signals.push('Uniform fine-scale micro-texture across patches with few flat noise-free areas')
+  } else if (noiseScore <= 38) {
+    signals.push('Flat-patch distribution or strong grain consistent with camera capture')
   }
 
-  if (highSatRatio > 0.22 || lumaToChroma > 5.5) {
-    signals.push('Hyper-clean chroma gradients & saturated AI-style tonal profile')
+  if (textureColorScore >= 64) {
+    signals.push('High uniform detail energy and/or saturated palette')
+  } else if (textureColorScore <= 38) {
+    signals.push('Lower micro-detail with smooth/reduced-texture areas')
   }
 
-  const pixelAiScore = clamp100(spectrumScore * 0.38 + noiseScore * 0.36 + textureColorScore * 0.26)
+  const clampedSpectrum = clamp100(spectrumScore)
+  const pixelAiScore = clamp100(
+    50 +
+      (noiseScore - 50) * 0.42 +
+      (textureColorScore - 50) * 0.38 +
+      (clampedSpectrum - 50) * 0.2,
+  )
   return {
     metrics: {
       metadataScore: 50,
-      spectrumScore,
+      spectrumScore: clampedSpectrum,
       noiseScore,
       textureColorScore,
     },
     signals,
     pixelAiScore,
   }
+}
+
+function aiImageSummary(
+  classification: AiImageReport['classification'],
+  combinedAiProb: number,
+  sourceType: AiImageReport['sourceType'],
+  detectedGenerator?: string,
+  modelName?: string,
+): string {
+  if (detectedGenerator) {
+    return `Detected ${detectedGenerator} provenance signature with ${combinedAiProb}% AI likelihood.`
+  }
+  if (modelName) {
+    return `${modelName} scored this ${sourceType.replace('-', ' ')} at ${combinedAiProb}% AI likelihood.`
+  }
+  if (classification === 'ai') {
+    return `Pixel spectrum & noise forensics indicate AI synthesis (${combinedAiProb}% AI likelihood).`
+  }
+  if (classification === 'uncertain') {
+    return `Image shows mixed compression/synthetic characteristics (${combinedAiProb}% AI score).`
+  }
+  return `Spectrum and sensor noise patterns align with real camera/human imagery (${100 - combinedAiProb}% real confidence).`
 }
 
 export function buildAiImageScanReport(params: {
@@ -390,8 +467,13 @@ export function buildAiImageScanReport(params: {
   if (meta && meta.aiGeneratorHits.length > 0) {
     combinedAiProb = Math.max(94, neuralScore ?? 94)
   } else if (typeof neuralScore === 'number') {
-    const cameraAdjustment = meta && meta.cameraExifHits.length > 0 ? -12 : 0
-    combinedAiProb = clamp100(neuralScore * 0.88 + pixel.pixelAiScore * 0.12 + cameraAdjustment)
+    // A confident on-device neural verdict dominates; pixel heuristics are
+    // supporting evidence only. When the neural score sits near 50/50, blend
+    // more pixel evidence so the final result falls into "uncertain" naturally.
+    const certainty = Math.min(1, Math.abs(neuralScore - 50) / 50)
+    const neuralWeight = 0.72 + 0.22 * certainty
+    const cameraAdjustment = meta && meta.cameraExifHits.length > 0 && neuralScore < 78 ? -10 : 0
+    combinedAiProb = clamp100(neuralScore * neuralWeight + pixel.pixelAiScore * (1 - neuralWeight) + cameraAdjustment)
   } else {
     combinedAiProb = pixel.pixelAiScore
     if (meta && meta.cameraExifHits.length > 0) {
@@ -432,6 +514,62 @@ export function buildAiImageScanReport(params: {
   ]
 
   const detectedGenerator = meta?.aiGeneratorHits[0]
+  const findings: ScanReport['findings'] = []
+  if (detectedGenerator) {
+    findings.push({
+      title: `Embedded AI provenance signature: ${detectedGenerator}`,
+      explanation: `The file metadata contains a generator/provenance signature (${detectedGenerator}). Embedded metadata can be stripped or edited.`,
+      severity: 'suspicious',
+    })
+  }
+  if (meta?.c2paDetected) {
+    findings.push({
+      title: 'C2PA Content Credentials container found',
+      explanation: 'A Content Credentials container is present without a clear AI-provenance assertion.',
+      severity: 'unknown',
+    })
+  }
+  if (meta && meta.cameraExifHits.length > 0 && !detectedGenerator) {
+    findings.push({
+      title: `Camera EXIF optics detected (${meta.cameraExifHits[0]})`,
+      explanation: 'Maker and exposure fields match a camera capture, though EXIF can be copied.',
+      severity: 'safe',
+    })
+  }
+  if (params.neuralResult && typeof neuralScore === 'number') {
+    findings.push({
+      title: `${params.neuralResult.modelName}: ${neuralScore}% artificial / ${clamp100(params.neuralResult.humanScore * 100)}% real`,
+      explanation: 'On-device neural image forensics score.',
+      severity: neuralScore >= 78 ? 'suspicious' : neuralScore < 40 ? 'safe' : 'unknown',
+    })
+  } else if (neuralWarning) {
+    findings.push({
+      title: `Neural AI model unavailable: ${params.neuralError!.trim().slice(0, 160)}`,
+      explanation: `${neuralWarning}`,
+      severity: 'unknown',
+    })
+  }
+  if (!params.neuralResult && detectedGenerator) {
+    findings.push({
+      title: `AI likelihood ${combinedAiProb}%`,
+      explanation: aiImageSummary(classification, combinedAiProb, params.sourceType, detectedGenerator),
+      severity,
+    })
+  }
+  if (!params.neuralResult && !detectedGenerator) {
+    findings.push({
+      title: `Local forensics: ${combinedAiProb}% AI likelihood`,
+      explanation: aiImageSummary(classification, combinedAiProb, params.sourceType, detectedGenerator),
+      severity,
+    })
+  }
+  for (const signal of pixel.signals.slice(0, 3)) {
+    findings.push({
+      title: `Pixel forensics: ${signal}`,
+      explanation: `Image pixel statistics: ${signal}.`,
+      severity: 'unknown',
+    })
+  }
   const aiImage: AiImageReport = {
     aiProbability: combinedAiProb,
     classification,
@@ -440,15 +578,7 @@ export function buildAiImageScanReport(params: {
     sourceType: params.sourceType,
     ...(params.previewUrl ? { previewUrl: params.previewUrl } : {}),
     dimensions: dimKey,
-    summary: detectedGenerator
-      ? `Detected ${detectedGenerator} provenance signature with ${combinedAiProb}% AI likelihood.`
-      : params.neuralResult
-        ? `${params.neuralResult.modelName} scored this ${params.sourceType.replace('-', ' ')} at ${combinedAiProb}% AI likelihood.`
-        : classification === 'ai'
-          ? `Pixel spectrum & noise forensics indicate AI synthesis (${combinedAiProb}% AI likelihood).`
-          : classification === 'uncertain'
-            ? `Image shows mixed compression/synthetic characteristics (${combinedAiProb}% AI score).`
-            : `Spectrum and sensor noise patterns align with real camera/human imagery (${100 - combinedAiProb}% real confidence).`,
+    summary: aiImageSummary(classification, combinedAiProb, params.sourceType, detectedGenerator, params.neuralResult?.modelName),
     signals: allSignals,
     metrics: {
       ...(typeof neuralScore === 'number' ? { neuralScore } : {}),
@@ -461,11 +591,7 @@ export function buildAiImageScanReport(params: {
     severity,
     verdict: label,
     summary: aiImage.summary,
-    findings: allSignals.map((s) => ({
-      title: s,
-      explanation: s,
-      severity: classification === 'ai' ? 'suspicious' : classification === 'uncertain' ? 'unknown' : 'safe',
-    })),
+    findings,
     riskScore: combinedAiProb,
     source: 'image',
     ...(params.previewUrl ? { target: params.previewUrl } : {}),

@@ -36,9 +36,35 @@
 
         <div class="btn-row">
           <button id="scan-page" type="button">Rescan page</button>
-          <button id="trust-page" class="btn-secondary" type="button">Allow link (this PC)</button>
+          <button id="trust-page" class="btn-secondary" type="button">Allow link</button>
         </div>
         <p class="warning" id="warning" hidden></p>
+      </section>
+
+      <section class="card mode-card" aria-label="Protection mode">
+        <div class="mode-head">
+          <h2>Protection mode</h2>
+          <span class="mode-badge" id="mode-badge" data-mode="standard">Standard</span>
+        </div>
+        <div class="mode-switch" role="group" aria-label="Protection mode">
+          <button class="mode-btn" id="mode-standard" data-mode="standard" type="button" aria-pressed="true">Standard</button>
+          <button class="mode-btn" id="mode-strict" data-mode="strict" type="button" aria-pressed="false">Strict</button>
+        </div>
+        <p class="mode-desc" id="mode-desc">Blocks ads, trackers, popups and third-party cookies; declines cookie banners.</p>
+        <p class="mode-extra" id="mode-extra">Strict adds: blocks consent scripts, social widgets, extra telemetry and strips tracking parameters (utm_*, fbclid, gclid…) from links.</p>
+      </section>
+
+      <section class="card essentials" aria-label="Essential protections">
+        <label class="toggle">
+          <input type="checkbox" id="opt-ads" />
+          <span class="switch" aria-hidden="true"></span>
+          <span><strong>Ads &amp; trackers</strong><small>Blocks ad hosts, trackers, popups and miners</small></span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="opt-cookies" />
+          <span class="switch" aria-hidden="true"></span>
+          <span><strong>Cookie consent control</strong><small>Declines cookie banners automatically</small></span>
+        </label>
       </section>
 
       <section class="card findings-section" aria-label="Scan findings">
@@ -48,44 +74,39 @@
         </ul>
       </section>
 
-      <section class="card quick-msg">
-        <h2>Quick message scan</h2>
-        <textarea id="msg-input" rows="3" placeholder="Paste any suspicious SMS, email, or link here…"></textarea>
-        <button id="scan-msg" class="btn-secondary" type="button">Scan message with NOVA</button>
-      </section>
+      <details class="card disclosure">
+        <summary>Quick message scan</summary>
+        <div class="disclosure-body">
+          <textarea id="msg-input" rows="3" placeholder="Paste any suspicious SMS, email, or link here…"></textarea>
+          <button id="scan-msg" class="btn-secondary" type="button">Scan message with NOVA</button>
+        </div>
+      </details>
 
-      <section class="card toggles">
-        <label class="toggle">
-          <input type="checkbox" id="opt-auto" />
-          <span class="switch" aria-hidden="true"></span>
-          <span>Auto-protect pages</span>
-        </label>
-        <label class="toggle">
-          <input type="checkbox" id="opt-mail" />
-          <span class="switch" aria-hidden="true"></span>
-          <span>Gmail / Outlook dots</span>
-        </label>
-        <label class="toggle">
-          <input type="checkbox" id="opt-cloud" />
-          <span class="switch" aria-hidden="true"></span>
-          <span>NOVA Cloud enrichment</span>
-        </label>
-        <label class="toggle">
-          <input type="checkbox" id="opt-ads" />
-          <span class="switch" aria-hidden="true"></span>
-          <span>Ad &amp; tracker blocking</span>
-        </label>
-        <label class="toggle">
-          <input type="checkbox" id="opt-3pc" />
-          <span class="switch" aria-hidden="true"></span>
-          <span>Block 3rd-party cookies</span>
-        </label>
-        <label class="toggle">
-          <input type="checkbox" id="opt-cookies" />
-          <span class="switch" aria-hidden="true"></span>
-          <span>Cookie consent control</span>
-        </label>
-      </section>
+      <details class="card disclosure">
+        <summary>More settings</summary>
+        <div class="disclosure-body toggles">
+          <label class="toggle">
+            <input type="checkbox" id="opt-3pc" />
+            <span class="switch" aria-hidden="true"></span>
+            <span><strong>Block third-party cookies</strong><small>Strips cross-site cookies even after “Accept all”</small></span>
+          </label>
+          <label class="toggle">
+            <input type="checkbox" id="opt-auto" />
+            <span class="switch" aria-hidden="true"></span>
+            <span><strong>Auto-protect pages</strong><small>Scans sites as you browse and updates the 3-dot pill</small></span>
+          </label>
+          <label class="toggle">
+            <input type="checkbox" id="opt-mail" />
+            <span class="switch" aria-hidden="true"></span>
+            <span><strong>Gmail / Outlook dots</strong><small>Shows safety indicators beside inbox messages</small></span>
+          </label>
+          <label class="toggle">
+            <input type="checkbox" id="opt-cloud" />
+            <span class="switch" aria-hidden="true"></span>
+            <span><strong>NOVA Cloud enrichment</strong><small>Adds cloud threat intel; turn off for local-only mode</small></span>
+          </label>
+        </div>
+      </details>
 
       <footer class="footer">
         <button id="open-options" class="link-btn" type="button">All settings, allowed links &amp; reports</button>

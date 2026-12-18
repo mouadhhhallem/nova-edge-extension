@@ -316,6 +316,8 @@ function applyCosmeticAdHiding(): void {
       .deceptive-ad,
       [id^="div-gpt-ad"], [id^="google_ads_"], #ad_ctd,
       iframe[src*="doubleclick.net"], iframe[src*="googlesyndication.com"],
+      object[type="application/x-shockwave-flash"], embed[type="application/x-shockwave-flash"],
+      object[data*=".swf"], embed[src*=".swf"],
       [class^="ad-banner"], [class*=" ad-banner"]
     ) {
       display: none !important;
@@ -418,7 +420,7 @@ async function initNovaContentShield(): Promise<void> {
   let protectionKey = ''
   let stopPageProtections = (): void => {}
   const syncPageProtections = (): void => {
-    const key = JSON.stringify([settings.adTrackerBlocking, settings.cookieConsentControl, settings.antiAdblockBypass])
+    const key = JSON.stringify([settings.adTrackerBlocking, settings.cookieConsentControl, settings.antiAdblockBypass, settings.strictPrivacyMode])
     if (key === protectionKey) return
     protectionKey = key
     stopPageProtections()
@@ -694,6 +696,21 @@ async function initNovaContentShield(): Promise<void> {
       .qs-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; }
       .qs-hint { color: #64748b; font-size: 10px; }
       .qs-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+      .qs-mode { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px; border: 1px solid #d0d7de; border-radius: 10px; background: #f1f5f9; }
+      .qs-mode-btn {
+        border: 0;
+        border-radius: 7px;
+        padding: 6px 8px;
+        background: transparent;
+        color: #475569;
+        font-size: 11px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .qs-mode-btn[aria-pressed="true"] { background: #ffffff; color: #0f172a; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.16); }
+      .qs-mode-btn[data-mode="strict"][aria-pressed="true"] { background: #1f2328; color: #ffffff; }
+      .qs-desc { margin: 0; color: #475569; font-size: 11px; line-height: 1.4; }
+      .qs-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
       .qs-toggle {
         display: flex;
         align-items: center;
@@ -866,17 +883,20 @@ async function initNovaContentShield(): Promise<void> {
         </div>
 
         <div class="quick-settings">
-          <div class="qs-head"><strong>Protection</strong><span class="qs-hint">green = active</span></div>
+          <div class="qs-head"><strong>Protection mode</strong><span class="qs-hint" id="nova-mode-hint">Standard</span></div>
+          <div class="qs-mode" role="group" aria-label="Protection mode">
+            <button class="qs-mode-btn" type="button" data-mode="standard" aria-pressed="true">Standard</button>
+            <button class="qs-mode-btn" type="button" data-mode="strict" aria-pressed="false">Strict</button>
+          </div>
+          <p class="qs-desc" id="nova-mode-desc">Blocks ads, trackers and third-party cookies; declines cookie banners.</p>
           <div class="qs-grid">
             <button class="qs-toggle" type="button" data-setting="adTrackerBlocking" aria-pressed="true"><span class="qs-led"></span>Ads &amp; trackers</button>
-            <button class="qs-toggle" type="button" data-setting="blockThirdPartyCookies" aria-pressed="true"><span class="qs-led"></span>3rd-party cookies</button>
             <button class="qs-toggle" type="button" data-setting="cookieConsentControl" aria-pressed="true"><span class="qs-led"></span>Cookie consent</button>
-            <button class="qs-toggle" type="button" data-setting="minerBlocking" aria-pressed="true"><span class="qs-led"></span>CryptoMiner</button>
-            <button class="qs-toggle" type="button" data-setting="antiAdblockBypass" aria-pressed="true"><span class="qs-led"></span>Wall bypass</button>
-            <button class="qs-toggle" type="button" data-setting="downloadGuard" aria-pressed="true"><span class="qs-led"></span>Download guard</button>
-            <button class="qs-toggle" type="button" data-setting="aiImageCheck" aria-pressed="true"><span class="qs-led"></span>AI image check</button>
           </div>
-          <button class="btn" id="nova-bypass-now" type="button">Bypass ad-block wall on this page</button>
+          <div class="qs-actions">
+            <button class="btn" id="nova-open-settings" type="button">All settings</button>
+            <button class="btn" id="nova-bypass-now" type="button">Bypass ad-block wall</button>
+          </div>
         </div>
 
         <div class="report-box" id="nova-report-box" hidden>
@@ -1108,19 +1128,26 @@ async function initNovaContentShield(): Promise<void> {
     aiMeta.textContent = `${ai.sourceType.replace('-', ' ')}${ai.dimensions ? ` · ${ai.dimensions}` : ''}${ai.detectedGenerator ? ` · ${ai.detectedGenerator}` : ''}`
 
     aiBars.replaceChildren()
-    const rows: Array<[string, number]> = [
-      ...(typeof ai.metrics.neuralScore === 'number' ? [['Neural model', ai.metrics.neuralScore] as [string, number]] : []),
-      ['Metadata / C2PA', ai.metrics.metadataScore],
-      ['Frequency Spectrum', ai.metrics.spectrumScore],
-      ['Sensor Noise Residual', ai.metrics.noiseScore],
-      ['Texture & Color Profile', ai.metrics.textureColorScore],
+    const rows: Array<[string, number, string, boolean?]> = [
+      ...(typeof ai.metrics.neuralScore === 'number'
+        ? [['Neural model', ai.metrics.neuralScore, `${ai.metrics.neuralScore}% artificial`] as [string, number, string]]
+        : []),
+      ['Metadata / C2PA', ai.metrics.metadataScore, ai.metrics.metadataScore === 50 ? 'No AI signature' : `${ai.metrics.metadataScore}% AI signal`, ai.metrics.metadataScore === 50],
+      ['Frequency Spectrum', ai.metrics.spectrumScore, `${ai.metrics.spectrumScore}% AI signal`],
+      ['Sensor Noise Residual', ai.metrics.noiseScore, `${ai.metrics.noiseScore}% AI signal`],
+      ['Texture & Color Profile', ai.metrics.textureColorScore, `${ai.metrics.textureColorScore}% AI signal`],
     ]
-    for (const [name, value] of rows) {
+    for (const [name, value, valueLabel, neutral] of rows) {
       const row = document.createElement('div')
       row.className = 'bar-row'
-      const color = value >= 62 ? '#d62828' : value >= 42 ? '#d97706' : '#16a34a'
-      row.innerHTML = `<div class="bar-head"><span></span><span>${value}% AI signal</span></div><div class="bar-track"><div class="bar-fill" style="width:${value}%;background:${color}"></div></div>`
-      row.querySelector('.bar-head span')!.textContent = name
+      const color = neutral ? '#94a3b8' : value >= 62 ? '#d62828' : value < 40 ? '#16a34a' : '#d97706'
+      row.innerHTML = `<div class="bar-head"><span></span><span></span></div><div class="bar-track"><div class="bar-fill"></div></div>`
+      const spans = row.querySelectorAll('.bar-head span')
+      spans[0]!.textContent = name
+      spans[1]!.textContent = valueLabel
+      const fill = row.querySelector<HTMLElement>('.bar-fill')!
+      fill.style.width = `${value}%`
+      fill.style.background = color
       aiBars.append(row)
     }
   }
@@ -1277,7 +1304,15 @@ async function initNovaContentShield(): Promise<void> {
   })
 
   const quickToggles = [...shadow.querySelectorAll<HTMLButtonElement>('.qs-toggle')]
+  const modeButtons = [...shadow.querySelectorAll<HTMLButtonElement>('.qs-mode-btn')]
+  const modeHint = shadow.querySelector<HTMLElement>('#nova-mode-hint')
+  const modeDesc = shadow.querySelector<HTMLElement>('#nova-mode-desc')
+  const openSettingsBtn = shadow.querySelector<HTMLButtonElement>('#nova-open-settings')
   const bypassNowBtn = shadow.querySelector<HTMLButtonElement>('#nova-bypass-now')
+  const MODE_DESC = {
+    standard: 'Blocks ads, trackers and third-party cookies; declines cookie banners.',
+    strict: 'Standard + blocks consent scripts, social embeds, extra telemetry and strips tracking parameters from links.',
+  }
 
   function syncQuickSettings(): void {
     for (const toggle of quickToggles) {
@@ -1285,8 +1320,38 @@ async function initNovaContentShield(): Promise<void> {
       if (!key) continue
       toggle.setAttribute('aria-pressed', String(Boolean(settings[key])))
     }
+    const strict = Boolean(settings.strictPrivacyMode)
+    for (const button of modeButtons) {
+      button.setAttribute('aria-pressed', String((button.dataset.mode === 'strict') === strict))
+    }
+    if (modeHint) modeHint.textContent = strict ? 'Strict mode' : 'Standard mode'
+    if (modeDesc) modeDesc.textContent = strict ? MODE_DESC.strict : MODE_DESC.standard
   }
   syncQuickSettings()
+
+  for (const button of modeButtons) {
+    button.addEventListener('click', async () => {
+      const next = button.dataset.mode === 'strict'
+      button.disabled = true
+      try {
+        const reply = (await sendRuntimeMessage({
+          type: 'UPDATE_SETTINGS',
+          patch: { strictPrivacyMode: next },
+        })) as { ok?: boolean; settings?: NovaSettings }
+        if (reply?.ok && reply.settings) settings = reply.settings
+        syncQuickSettings()
+        syncPageProtections()
+      } catch (error) {
+        renderError(error instanceof Error ? error.message : 'NOVA could not change the protection mode.')
+      } finally {
+        button.disabled = false
+      }
+    })
+  }
+
+  openSettingsBtn?.addEventListener('click', () => {
+    void sendRuntimeMessage({ type: 'OPEN_OPTIONS' }).catch(() => {})
+  })
 
   for (const toggle of quickToggles) {
     toggle.addEventListener('click', async () => {

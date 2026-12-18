@@ -8,13 +8,14 @@ const CHECK_IDS: ReadonlyArray<keyof Pick<
   | 'webmailDots'
   | 'linkHoverPeek'
   | 'downloadGuard'
-   | 'adTrackerBlocking'
-   | 'popupBlocking'
+  | 'adTrackerBlocking'
+  | 'popupBlocking'
   | 'minerBlocking'
   | 'cookieConsentControl'
   | 'blockAutoDownloads'
   | 'scanDownloads'
   | 'blockThirdPartyCookies'
+  | 'strictPrivacyMode'
   | 'antiAdblockBypass'
   | 'aiImageCheck'
   | 'cloudEnrichment'
@@ -32,6 +33,7 @@ const CHECK_IDS: ReadonlyArray<keyof Pick<
   'blockAutoDownloads',
   'scanDownloads',
   'blockThirdPartyCookies',
+  'strictPrivacyMode',
   'antiAdblockBypass',
   'aiImageCheck',
   'cloudEnrichment',

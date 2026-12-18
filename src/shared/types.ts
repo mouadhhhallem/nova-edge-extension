@@ -81,6 +81,7 @@ export type NovaSettings = {
   scanDownloads: boolean
   blockThirdPartyCookies: boolean
   antiAdblockBypass: boolean
+  strictPrivacyMode: boolean
   aiImageCheck: boolean
   cloudEnrichment: boolean
   allowlist: string[]
@@ -104,6 +105,7 @@ export const DEFAULT_SETTINGS: NovaSettings = {
   scanDownloads: true,
   blockThirdPartyCookies: true,
   antiAdblockBypass: true,
+  strictPrivacyMode: false,
   aiImageCheck: true,
   cloudEnrichment: true,
   allowlist: [],
@@ -152,6 +154,7 @@ export type RuntimeRequest =
   | { type: 'REPORT_WRONG_VERDICT'; url: string; correctedSeverity: Severity; reason: string }
   | { type: 'GET_SETTINGS' }
   | { type: 'UPDATE_SETTINGS'; patch: Partial<NovaSettings> }
+  | { type: 'OPEN_OPTIONS' }
   | { type: 'USER_GESTURE'; url?: string }
 
 export type ExtensionEvent =

@@ -21,6 +21,47 @@ const optAds = document.querySelector<HTMLInputElement>('#opt-ads')
 const opt3pc = document.querySelector<HTMLInputElement>('#opt-3pc')
 const optCookies = document.querySelector<HTMLInputElement>('#opt-cookies')
 const openOptionsBtn = document.querySelector<HTMLButtonElement>('#open-options')
+const modeButtons = [...document.querySelectorAll<HTMLButtonElement>('.mode-btn')]
+const modeBadge = document.querySelector<HTMLElement>('#mode-badge')
+const modeDesc = document.querySelector<HTMLElement>('#mode-desc')
+const modeExtra = document.querySelector<HTMLElement>('#mode-extra')
+
+const MODE_COPY = {
+  standard: {
+    badge: 'Standard',
+    desc: 'Blocks ads, trackers, popups and third-party cookies; declines cookie banners.',
+    extra: 'Strict adds: blocks consent scripts, social widgets, extra telemetry and strips tracking parameters (utm_*, fbclid, gclid…) from links.',
+  },
+  strict: {
+    badge: 'Strict · stronger',
+    desc: 'Blocks everything in Standard plus consent-manager scripts, social widgets, extra telemetry and tracking parameters in links.',
+    extra: 'Maximum privacy. If a site or sign-in flow stops working, switch back to Standard for that browsing session.',
+  },
+} as const
+
+function applyMode(strict: boolean): void {
+  const copy = strict ? MODE_COPY.strict : MODE_COPY.standard
+  for (const button of modeButtons) {
+    const active = (button.dataset.mode === 'strict') === strict
+    button.setAttribute('aria-pressed', String(active))
+  }
+  if (modeBadge) {
+    modeBadge.textContent = copy.badge
+    modeBadge.dataset.mode = strict ? 'strict' : 'standard'
+  }
+  if (modeDesc) modeDesc.textContent = copy.desc
+  if (modeExtra) modeExtra.textContent = copy.extra
+}
+
+function applySettings(settings: NovaSettings): void {
+  if (optAuto) optAuto.checked = settings.autoScanPages
+  if (optMail) optMail.checked = settings.webmailDots
+  if (optCloud) optCloud.checked = settings.cloudEnrichment
+  if (optAds) optAds.checked = settings.adTrackerBlocking
+  if (opt3pc) opt3pc.checked = settings.blockThirdPartyCookies
+  if (optCookies) optCookies.checked = settings.cookieConsentControl
+  applyMode(Boolean(settings.strictPrivacyMode))
+}
 
 let activePageUrl = ''
 
@@ -81,12 +122,8 @@ async function initPopup(): Promise<void> {
 
     const settingsReply = (await chrome.runtime.sendMessage({ type: 'GET_SETTINGS' })) as SettingsReply
     if (settingsReply?.ok) {
-      if (optAuto) optAuto.checked = settingsReply.settings.autoScanPages
-      if (optMail) optMail.checked = settingsReply.settings.webmailDots
-      if (optCloud) optCloud.checked = settingsReply.settings.cloudEnrichment
-      if (optAds) optAds.checked = settingsReply.settings.adTrackerBlocking
-      if (opt3pc) opt3pc.checked = settingsReply.settings.blockThirdPartyCookies
-      if (optCookies) optCookies.checked = settingsReply.settings.cookieConsentControl
+      applySettings(settingsReply.settings)
+      document.documentElement.dataset.settingsReady = 'true'
     }
 
     const tabReply = (await chrome.runtime.sendMessage({ type: 'GET_TAB_REPORT' })) as ScanReply
@@ -149,12 +186,21 @@ scanMsgButton?.addEventListener('click', async () => {
 
 async function pushSetting(patch: Partial<NovaSettings>): Promise<void> {
   try {
-    await chrome.runtime.sendMessage({ type: 'UPDATE_SETTINGS', patch })
+    const reply = (await chrome.runtime.sendMessage({ type: 'UPDATE_SETTINGS', patch })) as SettingsReply
+    if (reply?.ok) applySettings(reply.settings)
   } catch (error) {
     console.warn('NOVA setting could not be saved:', error)
   }
 }
 
+for (const button of modeButtons) {
+  button.addEventListener('click', async () => {
+    const strict = button.dataset.mode === 'strict'
+    for (const item of modeButtons) item.disabled = true
+    await pushSetting({ strictPrivacyMode: strict })
+    for (const item of modeButtons) item.disabled = false
+  })
+}
 optAuto?.addEventListener('change', () => void pushSetting({ autoScanPages: optAuto.checked }))
 optMail?.addEventListener('change', () => void pushSetting({ webmailDots: optMail.checked }))
 optCloud?.addEventListener('change', () => void pushSetting({ cloudEnrichment: optCloud.checked }))

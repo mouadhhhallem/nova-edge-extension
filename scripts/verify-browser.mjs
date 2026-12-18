@@ -39,6 +39,27 @@ try {
     assert(configuration.rules.some((rule) => rule.condition.requestDomains?.includes(host)), `missing tracker rule for ${host}`)
   }
   assert(configuration.rules.some((rule) => rule.condition.urlFilter === '||vk.com/rtrg'))
+  for (const host of ['sentry-cdn.com', 'd2wy8f7a9ursnm.cloudfront.net']) {
+    assert(configuration.rules.some((rule) => rule.condition.requestDomains?.includes(host)), `missing adblock-tester host block for ${host}`)
+  }
+  assert(configuration.rules.some((rule) => rule.condition.urlFilter === '/bugsnag.min.js'))
+  const bannerRules = configuration.rules.filter((rule) => rule.condition.regexFilter?.includes('banner'))
+  assert(bannerRules.length >= 1, 'missing same-origin banner bait regex rules')
+  assert(bannerRules.some((rule) => {
+    const pattern = new RegExp(rule.condition.regexFilter)
+    return pattern.test('https://shop.example/banners/pr_advertising_ads_banner.gif') &&
+      rule.condition.resourceTypes?.includes('image') &&
+      !rule.condition.resourceTypes?.includes('main_frame')
+  }), 'banner bait rules must match advertising banner files and never main_frame navigation')
+  assert(bannerRules.every((rule) => {
+    const pattern = new RegExp(rule.condition.regexFilter)
+    return !pattern.test('https://shop.example/banners/product-photo.jpg') &&
+      !pattern.test('https://shop.example/products/advertising-banner-design-service')
+  }), 'banner bait rules must not touch normal images or pages')
+  assert(!configuration.rules.some((rule) => rule.id >= 1_002_800), 'Strict privacy rules must stay off by default')
+  for (const host of ['cdn.cookielaw.org', 'siftscience.com', 'graph.facebook.com', 'watson.telemetry.microsoft.com']) {
+    assert(!configuration.rules.some((rule) => rule.condition.requestDomains?.includes(host)), `${host} must stay reachable in Standard mode`)
+  }
   let threatPageScriptRan = false
   await page.exposeFunction('reportThreatPageScript', () => { threatPageScriptRan = true })
   const threatTabId = await worker.evaluate(async () => (await chrome.tabs.query({ active: true, currentWindow: true }))[0]?.id)
@@ -179,7 +200,102 @@ try {
     const state = await page.evaluate(() => ({ muted: document.querySelector('video').muted, rate: document.querySelector('video').playbackRate, classes: document.querySelector('#movie_player').className }))
     throw new Error(`Ad playback restore failed: ${JSON.stringify(state)}`, { cause: error })
   }
-  await page.goto(`chrome-extension://${new URL(worker.url()).host}/options.html`)
+  // Real-world CMP capture fixtures: adapters must act on selectors, shadow DOM
+  // and consent-manager iframes, not just plain cookie text.
+  const oneTrustHtml = `<!doctype html><div id="onetrust-banner-sdk">
+    <button id="onetrust-reject-all-handler">Reject All</button><button id="onetrust-accept-btn-handler">Accept All</button></div>
+    <script>window.otState={rejected:false,accepted:false};
+      document.querySelector('#onetrust-reject-all-handler').onclick=()=>{window.otState.rejected=true;document.querySelector('#onetrust-banner-sdk').remove()};
+      document.querySelector('#onetrust-accept-btn-handler').onclick=()=>{window.otState.accepted=true};</script>`
+  const didomiHtml = `<!doctype html><div id="didomi-host">
+    <button class="didomi-continue-without-agreeing">Continue without agreeing</button><button>Agree and close</button></div>
+    <script>window.didomiRejected=false;
+      document.querySelector('.didomi-continue-without-agreeing').onclick=()=>{window.didomiRejected=true;document.querySelector('#didomi-host').remove()};</script>`
+  const quantcastHtml = `<!doctype html><div id="qc-cmp2-container"></div>
+    <script>
+      const host = document.querySelector('#qc-cmp2-container')
+      const shadow = host.attachShadow({ mode: 'open' })
+      window.qcState = { accepted: false, saved: false, perf: true }
+      shadow.innerHTML = '<div class="qc-cmp2-summary-buttons"><button id="qc-accept">Accept All</button><button id="qc-manage">Manage</button></div>'
+      shadow.querySelector('#qc-accept').onclick = () => { window.qcState.accepted = true }
+      shadow.querySelector('#qc-manage').onclick = () => {
+        shadow.innerHTML = '<div class="qc-cmp2-preferences"><label><input id="perf" type="checkbox" checked> Performance Cookies</label><button id="qc-confirm">Confirm My Choices</button></div>'
+        const perf = shadow.querySelector('#perf')
+        perf.addEventListener('change', () => { window.qcState.perf = perf.checked })
+        shadow.querySelector('#qc-confirm').onclick = () => { window.qcState.saved = true; shadow.innerHTML = '' }
+      }
+    </script>`
+  const sourcepointPage = `<!doctype html><title>Sourcepoint fixture</title>
+    <iframe id="cmp-frame" src="https://cdn.privacy-mgmt.com/sp_message_fixture.html" style="width:320px;height:120px"></iframe>`
+  const sourcepointFrame = `<!doctype html><div class="sp-message-container">
+    <button id="sp-reject" title="Reject All">Reject All</button><button id="sp-accept">Accept All</button></div>
+    <script>window.spRejected=false;
+      document.querySelector('#sp-reject').onclick=()=>{window.spRejected=true;document.querySelector('.sp-message-container').remove()};</script>`
+  await context.route('https://nova-cmp-fixture.test/**', (route) => {
+    const pathname = new URL(route.request().url()).pathname
+    const bodies = { '/onetrust': oneTrustHtml, '/didomi': didomiHtml, '/quantcast': quantcastHtml, '/sourcepoint': sourcepointPage }
+    route.fulfill({ contentType: 'text/html', body: bodies[pathname] || '<!doctype html><p>Unknown fixture</p>' })
+  })
+  await context.route('https://cdn.privacy-mgmt.com/sp_message_fixture.html', (route) => route.fulfill({ contentType: 'text/html', body: sourcepointFrame }))
+
+  await page.goto('https://nova-cmp-fixture.test/onetrust')
+  await page.waitForFunction(() => window.otState?.rejected === true, null, { timeout: 5000 })
+  assert.equal(await page.evaluate(() => window.otState.accepted), false)
+  await page.goto('https://nova-cmp-fixture.test/didomi')
+  await page.waitForFunction(() => window.didomiRejected === true, null, { timeout: 5000 })
+  await page.goto('https://nova-cmp-fixture.test/quantcast')
+  await page.waitForFunction(() => window.qcState?.saved === true, null, { timeout: 5000 })
+  assert.equal(await page.evaluate(() => window.qcState.accepted), false)
+  assert.equal(await page.evaluate(() => window.qcState.perf), false)
+  await page.goto('https://nova-cmp-fixture.test/sourcepoint')
+  await page.waitForSelector('#cmp-frame')
+  const spFrame = page.frames().find((frame) => frame.url().includes('cdn.privacy-mgmt.com/sp_message_fixture.html'))
+  assert(spFrame, 'Sourcepoint fixture iframe did not load')
+  await spFrame.waitForFunction(() => window.spRejected === true, null, { timeout: 5000 })
+
+  // Standard vs Strict UI difference and live DNR rule switching.
+  const extensionHome = `chrome-extension://${new URL(worker.url()).host}`
+  const waitForStrictRules = (present) => worker.evaluate(async (wantPresent) => {
+    const started = Date.now()
+    while (Date.now() - started < 5000) {
+      const rules = await chrome.declarativeNetRequest.getDynamicRules()
+      const strict = rules.filter((rule) => rule.id >= 1_002_800)
+      if ((strict.length > 0) === wantPresent && (!wantPresent || strict.some((rule) => rule.condition.requestDomains?.includes('cdn.cookielaw.org')))) return strict
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    return (await chrome.declarativeNetRequest.getDynamicRules()).filter((rule) => rule.id >= 1_002_800)
+  }, present)
+  await page.goto(`${extensionHome}/popup.html`)
+  await page.waitForFunction(() => document.documentElement.dataset.settingsReady === 'true')
+  assert.equal(await page.locator('#mode-strict').getAttribute('aria-pressed'), 'false')
+  const standardCopy = await page.locator('#mode-desc').innerText()
+  assert.match(standardCopy, /Blocks ads, trackers/i)
+  await page.click('#mode-strict')
+  await page.waitForFunction(() => document.querySelector('#mode-badge')?.textContent?.includes('Strict'))
+  const strictCopy = await page.locator('#mode-desc').innerText()
+  assert.notEqual(strictCopy, standardCopy)
+  assert.match(strictCopy, /consent-manager|telemetry|tracking/i)
+  const strictSettings = await page.evaluate(() => chrome.runtime.sendMessage({ type: 'GET_SETTINGS' }))
+  assert.equal(strictSettings.settings.strictPrivacyMode, true)
+  const strictRules = await waitForStrictRules(true)
+  for (const host of ['cdn.cookielaw.org', 'siftscience.com', 'graph.facebook.com', 'watson.telemetry.microsoft.com']) {
+    assert(strictRules.some((rule) => rule.condition.requestDomains?.includes(host)), `Strict mode missing ${host}`)
+  }
+  const stripRule = strictRules.find((rule) => rule.action.type === 'redirect')
+  assert(stripRule?.action.redirect?.transform?.queryTransform?.removeParams?.includes('fbclid'), 'Strict mode missing URL tracking-parameter redirect rule')
+  await page.goto(`${extensionHome}/options.html`)
+  await page.waitForFunction(() => document.querySelector('#strictPrivacyMode')?.checked === true)
+  await page.goto(`${extensionHome}/popup.html`)
+  await page.waitForFunction(() => document.documentElement.dataset.settingsReady === 'true')
+  assert.equal(await page.locator('#mode-strict').getAttribute('aria-pressed'), 'true')
+  await page.click('#mode-standard')
+  await page.waitForFunction(() => document.querySelector('#mode-standard')?.getAttribute('aria-pressed') === 'true')
+  const clearedRules = await waitForStrictRules(false)
+  assert.equal(clearedRules.length, 0, 'Standard mode must remove Strict privacy rules')
+  const standardSettings = await page.evaluate(() => chrome.runtime.sendMessage({ type: 'GET_SETTINGS' }))
+  assert.equal(standardSettings.settings.strictPrivacyMode, false)
+
+  await page.goto(`${extensionHome}/options.html`)
   const disabled = await page.evaluate(() => chrome.runtime.sendMessage({
     type: 'UPDATE_SETTINGS', patch: { popupBlocking: false, adTrackerBlocking: false },
   }))

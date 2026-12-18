@@ -1,5 +1,5 @@
 import { buildAiImageScanReport } from './shared/ai-image-detector.ts'
-import { EXTRA_TRACKER_DOMAINS } from './shared/ad-domains.ts'
+import { EXTRA_TRACKER_DOMAINS, STRICT_PRIVACY_DOMAINS, STRICT_TRACKING_QUERY_PARAMS } from './shared/ad-domains.ts'
 import { AI_IMAGE_MODEL_LABEL } from './shared/image.ts'
 import { scanMessageHybrid, scanUrlHybrid, submitWrongVerdictReport } from './shared/api.ts'
 import {
@@ -48,6 +48,7 @@ const MINER_RULE_BASE = 1_001_000
 const BLOCKLIST_RULE_BASE = 1_002_000
 const COOKIE_RULE_BASE = 1_002_700
 const PING_RULE_ID = 1_002_710
+const STRICT_RULE_BASE = 1_002_800
 const PROTECTION_RULE_END = 1_003_000
 
 // Conservative first-party ad/tracker endpoints (whole hosts, never main_frame).
@@ -276,6 +277,16 @@ const TRACKER_URL_FILTERS = [
   '||youtube.com/pagead/',
   '||youtube.com/ptracking',
   '||vk.com/rtrg',
+  '||d2wy8f7a9ursnm.cloudfront.net/',
+  '/bugsnag.min.js',
+  '/bugsnag.js',
+] as const
+
+// Generic banner-bait paths (e.g. /banners/pr_advertising_ads_banner.gif) served
+// from the page's own origin. Kept generic instead of naming any test host.
+const BANNER_BAIT_FILTERS = [
+  '/(?:[^/?#]+/)*[^/?#]*(?:advertising[^/?#]*banner|ads?[_-]banner)[^/?#]*\\.(?:gif|png|jpe?g|webp|swf)(?:[?#]|$)',
+  '/(?:[^/?#]+/)*ads?/[^?#]*banner[^?#]*\\.(?:gif|png|jpe?g|webp|swf)(?:[?#]|$)',
 ] as const
 const MINER_DOMAINS = [
   'coin-hive.com',
@@ -504,6 +515,19 @@ async function applyProtectionRules(): Promise<void> {
           },
         })
       })
+      BANNER_BAIT_FILTERS.forEach((regexFilter, index) => {
+        addRules.push({
+          id: AD_RULE_BASE + 620 + index,
+          priority: 2,
+          action: { type: 'block' as chrome.declarativeNetRequest.RuleActionType },
+          condition: {
+            regexFilter,
+            resourceTypes: [
+              'image', 'media', 'object', 'other', 'xmlhttprequest', 'script', 'sub_frame', 'ping',
+            ] as chrome.declarativeNetRequest.ResourceType[],
+          },
+        })
+      })
       // Drop third-party ping beacons (analytics / tracking fire-and-forget).
       addRules.push({
         id: PING_RULE_ID,
@@ -566,6 +590,45 @@ async function applyProtectionRules(): Promise<void> {
         },
       })
     })
+
+    if (settings.strictPrivacyMode) {
+      // Strict privacy mode: block the opt-in hosts as subresources and strip
+      // tracking parameters from top-level links. Main-frame navigation stays
+      // possible, so sites themselves still load.
+      STRICT_PRIVACY_DOMAINS.forEach((domain, index) => {
+        addRules.push({
+          id: STRICT_RULE_BASE + index,
+          priority: 2,
+          action: { type: 'block' as chrome.declarativeNetRequest.RuleActionType },
+          condition: {
+            requestDomains: [domain],
+            excludedResourceTypes: ['main_frame' as chrome.declarativeNetRequest.ResourceType],
+          },
+        })
+      })
+      // One small regex per query key: a single long alternation exceeds the
+      // Chromium 2KB compiled-regex memory limit and rejects the whole update.
+      STRICT_TRACKING_QUERY_PARAMS.forEach((param, index) => {
+        addRules.push({
+          id: STRICT_RULE_BASE + 100 + index,
+          priority: 1,
+          action: {
+            type: 'redirect' as chrome.declarativeNetRequest.RuleActionType,
+            redirect: {
+              transform: {
+                queryTransform: {
+                  removeParams: [...STRICT_TRACKING_QUERY_PARAMS],
+                },
+              },
+            },
+          },
+          condition: {
+            regexFilter: `[?&]${param}=`,
+            resourceTypes: ['main_frame' as chrome.declarativeNetRequest.ResourceType],
+          },
+        })
+      })
+    }
 
     if (settings.blockThirdPartyCookies) {
       // Third-party cookies never reach the network, even after "Accept all".
@@ -785,6 +848,8 @@ function parseRequest(value: unknown): RuntimeRequest | null {
       return typeof candidate.patch === 'object' && candidate.patch !== null
         ? { type: 'UPDATE_SETTINGS', patch: candidate.patch as Partial<NovaSettings> }
         : null
+    case 'OPEN_OPTIONS':
+      return { type: 'OPEN_OPTIONS' }
     case 'USER_GESTURE':
       return { type: 'USER_GESTURE', ...(typeof candidate.url === 'string' ? { url: candidate.url } : {}) }
     default:
@@ -1325,6 +1390,15 @@ async function handleRequest(
         await evaluateTabUrl(tabId, request.url, true)
       }
       return { ok: true, settings }
+    }
+
+    case 'OPEN_OPTIONS': {
+      try {
+        await chrome.runtime.openOptionsPage()
+      } catch {
+        // Ignore if the browser cannot open the options tab.
+      }
+      return { ok: true, settings: await loadSettings() }
     }
 
     case 'USER_GESTURE': {

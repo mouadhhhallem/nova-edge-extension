@@ -2,7 +2,14 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
-import { findCookieRejectButtons, getScamActionContext, isAdblockWall, observeCookieConsent } from './page-safety.ts'
+import {
+  findCookieOptOutControls,
+  findCookiePreferenceButtons,
+  findCookieRejectButtons,
+  getScamActionContext,
+  isAdblockWall,
+  observeCookieConsent,
+} from './page-safety.ts'
 import { analyzeDomSignals, analyzeUrlLocally, isReputablePlatform } from './local-analyzer.ts'
 import { DEFAULT_SETTINGS } from './types.ts'
 import { buildUrlThreatRule, threatRuleId } from './url-rules.ts'
@@ -67,6 +74,115 @@ test('cookie control supports explicit CMP rejection and localized necessary-onl
   try {
     assert.deepEqual(findCookieRejectButtons(dom.window.document).map((el) => el.id), ['onetrust-reject-all-handler', 'fr', 'de', 'aria'])
   } finally { dom.window.close() }
+})
+
+test('CMP adapters cover OneTrust, Cookiebot, Didomi, Usercentrics shadow, TrustArc, Osano, Funding Choices and Sourcepoint frames', () => {
+  const doms: JSDOM[] = []
+  const check = (html: string, url: string, expectedReject: string[], expectedManage: string[] = [], expectedSave: string[] = []) => {
+    const dom = page(html, url)
+    doms.push(dom)
+    const doc = dom.window.document
+    assert.deepEqual(findCookieRejectButtons(doc).map((el) => el.id || el.className), expectedReject, html)
+    assert.deepEqual(findCookiePreferenceButtons(doc, 'manage').map((el) => el.id || el.className), expectedManage, html)
+    assert.deepEqual(findCookiePreferenceButtons(doc, 'save').map((el) => el.id || el.className), expectedSave, html)
+  }
+  try {
+    check(
+      `<div id="onetrust-banner-sdk"><button id="onetrust-pc-btn-handler">Cookies Settings</button>
+        <button id="onetrust-reject-all-handler">Reject All</button><button id="onetrust-accept-btn-handler">Accept All</button></div>
+       <div id="onetrust-pc-sdk"><button class="ot-pc-refuse-all-handler">Reject All</button>
+        <button class="save-preference-btn-handler">Confirm My Choices</button></div>`,
+      'https://shop.example/', ['onetrust-reject-all-handler', 'ot-pc-refuse-all-handler'], ['onetrust-pc-btn-handler'], ['save-preference-btn-handler'],
+    )
+    check(
+      `<div id="CybotCookiebotDialog"><button id="CybotCookiebotDialogBodyButtonDecline">Deny</button>
+        <button id="CybotCookiebotDialogBodyLevelButtonCustomize">Customize</button>
+        <button id="CybotCookiebotDialogBodyLevelButtonLevelOptinAllowSelection">Allow selection</button></div>`,
+      'https://shop.example/', ['CybotCookiebotDialogBodyButtonDecline'], ['CybotCookiebotDialogBodyLevelButtonCustomize'], ['CybotCookiebotDialogBodyLevelButtonLevelOptinAllowSelection'],
+    )
+    check(
+      `<div id="didomi-host"><button class="didomi-continue-without-agreeing">Continue without agreeing</button>
+        <button id="didomi-notice-disagree-button">Disagree</button>
+        <button id="didomi-notice-learn-more-button">Learn more</button></div>`,
+      'https://shop.example/', ['didomi-continue-without-agreeing', 'didomi-notice-disagree-button'], ['didomi-notice-learn-more-button'],
+    )
+    check(
+      `<div id="truste-consent-track"><button id="truste-consent-required">Required Only</button>
+        <button id="truste-consent-button">More Information</button><button id="truste-consent-submit">Submit Preferences</button></div>`,
+      'https://shop.example/', ['truste-consent-required'], ['truste-consent-button'], ['truste-consent-submit'],
+    )
+    check(
+      `<div class="osano-cm-window"><button class="osano-cm-denyAll">Deny All</button>
+        <button class="osano-cm-manage">Manage Preferences</button><button class="osano-cm-save">Save Preferences</button></div>`,
+      'https://shop.example/', ['osano-cm-denyAll'], ['osano-cm-manage'], ['osano-cm-save'],
+    )
+    check(
+      `<div class="fc-consent-root"><div class="fc-dialog-container">
+        <button class="fc-button fc-cta-do-not-consent">Do not consent</button>
+        <button class="fc-button fc-cta-manage-options">Manage options</button>
+        <button class="fc-button fc-cta-consent">Consent</button></div></div>`,
+      'https://shop.example/', ['fc-button fc-cta-do-not-consent'], ['fc-button fc-cta-manage-options'],
+    )
+    check(
+      `<div id="sp_message_container_123"><button class="sp_choice_type_REJECT_ALL" title="Reject All">Reject All</button>
+        <button class="sp_choice_type_SAVE_AND_EXIT" title="Save &amp; Exit">Save &amp; Exit</button></div>`,
+      'https://cdn.privacy-mgmt.com/index.html', ['sp_choice_type_REJECT_ALL'], [], ['sp_choice_type_SAVE_AND_EXIT'],
+    )
+    // Consent-manager frames are trusted by host even without CMP-specific CSS hooks.
+    check(
+      `<button id="frame-reject">Reject All</button><button id="accept">Accept All</button>`,
+      'https://consent.cookiebot.com/uc.js', ['frame-reject'],
+    )
+    check(
+      `<div class="sp-message-container"><button title="Reject">Reject</button></div>`,
+      'https://cdn.privacy-mgmt.com/index.html', [''],
+    )
+  } finally { doms.forEach((dom) => dom.window.close()) }
+
+  const shadowDom = page('<div id="usercentrics-root"></div>')
+  try {
+    const shadow = shadowDom.window.document.querySelector('#usercentrics-root')!.attachShadow({ mode: 'open' })
+    shadow.innerHTML = `<div data-testid="uc-deny-all-button" role="button">Deny all</div>
+      <button data-testid="uc-manage-button">Manage</button><button data-testid="uc-save-button">Save</button>
+      <label><input type="checkbox" checked> Analytics cookies</label>
+      <label><input type="checkbox" checked disabled> Strictly necessary cookies</label>`
+    assert.deepEqual(findCookieRejectButtons(shadow).map((el) => el.getAttribute('data-testid')), ['uc-deny-all-button'])
+    assert.deepEqual(findCookiePreferenceButtons(shadow, 'manage').map((el) => el.textContent), ['Manage'])
+    assert.deepEqual(findCookiePreferenceButtons(shadow, 'save').map((el) => el.textContent), ['Save'])
+    const toggles = findCookieOptOutControls(shadow)
+    assert.equal(toggles.length, 1)
+    assert.equal(toggles[0]!.parentElement?.textContent?.includes('Analytics'), true)
+  } finally { shadowDom.window.close() }
+})
+
+test('Quantcast shadow CMP is handled end to end through manage, opt-out toggles and save', async () => {
+  const dom = page('<div id="qc-cmp2-container"></div>')
+  const doc = dom.window.document
+  const shadow = doc.querySelector('#qc-cmp2-container')!.attachShadow({ mode: 'open' })
+  shadow.innerHTML = `<div class="qc-cmp2-summary-buttons">
+    <button id="accept" mode="primary">Accept All</button>
+    <button id="manage" mode="secondary">Manage</button></div>`
+  let accepted = false
+  shadow.querySelector('#accept')!.addEventListener('click', () => { accepted = true })
+  shadow.querySelector('#manage')!.addEventListener('click', () => {
+    shadow.querySelector('.qc-cmp2-summary-buttons')!.remove()
+    const prefs = doc.createElement('div')
+    prefs.className = 'qc-cmp2-preferences'
+    prefs.innerHTML = `<label><input id="perf" type="checkbox" checked> Performance Cookies</label>
+      <button id="confirm">Confirm My Choices</button>`
+    shadow.append(prefs)
+    shadow.querySelector('#perf')!.addEventListener('change', () => { (shadow.querySelector('#perf') as HTMLInputElement).checked = false })
+    shadow.querySelector('#confirm')!.addEventListener('click', () => {
+      shadow.innerHTML = ''
+      dom.window.dispatchEvent(new dom.window.Event('nova-qc-saved'))
+    })
+  })
+  const saved = new Promise<void>((resolve) => dom.window.addEventListener('nova-qc-saved', () => resolve(), { once: true }))
+  const stop = observeCookieConsent(doc)
+  try {
+    await saved
+    assert.equal(accepted, false)
+  } finally { stop(); dom.window.close() }
 })
 
 test('cookie observer handles late banners and shadow CMPs, then stops cleanly', async () => {

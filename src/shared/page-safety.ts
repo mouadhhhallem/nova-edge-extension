@@ -24,34 +24,124 @@ export function isAdblockWall(el: HTMLElement): boolean {
 }
 
 // Closing an X is not rejection. Only explicit deny/necessary-only actions qualify.
+// CMP-specific selectors are trusted directly; generic text matching also
+// requires cookie context (or a known consent-manager iframe) below.
 const CMP_REJECT_SELECTORS = [
-  '#onetrust-reject-all-handler', '#CybotCookiebotDialogBodyButtonDecline',
-  '#didomi-notice-disagree-button', '[data-testid="uc-deny-all-button"]',
-  '.osano-cm-denyAll', '.cmplz-deny', '.klaro .cm-btn-decline',
-  '#tarteaucitronAllDenied2', '#tarteaucitronAllDenied', '.iubenda-cs-reject-btn',
-  '.cky-btn-reject', '[data-cc="deny"]', '[data-cookiefirst-action="reject"]',
-  '.cc-deny',
+  // OneTrust
+  '#onetrust-reject-all-handler', '#onetrust-pc-sdk .ot-pc-refuse-all-handler',
+  'button.ot-pc-refuse-all-handler',
+  // Cookiebot
+  '#CybotCookiebotDialogBodyButtonDecline',
+  '#CybotCookiebotDialogBodyLevelButtonLevelOptinDeclineAll',
+  // Didomi
+  '#didomi-notice-disagree-button', '[data-testid="disagree-button"]',
+  '.didomi-continue-without-agreeing',
+  // Usercentrics
+  '[data-testid="uc-deny-all-button"]', '[data-testid="uc-deny-all"]',
+  // TrustArc
+  '#truste-consent-required', '.truste-consent-required',
+  // Osano
+  '.osano-cm-denyAll', '.osano-cm-deny',
+  // Google Funding Choices
+  '.fc-cta-do-not-consent', '.fc-button.fc-cta-do-not-consent',
+  // Sourcepoint
+  '[id^="sp_message_container"] button[title="Reject"]',
+  '[id^="sp_message_container"] button[title="Reject All"]',
+  '.sp-message-container button[title="Reject"]',
+  '.sp-message-container button[title="Reject All"]',
+  '.sp_choice_type_REJECT', '.sp_choice_type_REJECT_ALL',
+  // Other consent managers
+  '.cmplz-deny', '.klaro .cm-btn-decline', '#tarteaucitronAllDenied2', '#tarteaucitronAllDenied',
+  '.iubenda-cs-reject-btn', '.cky-btn-reject', '[data-cc="deny"]',
+  '[data-cookiefirst-action="reject"]', '.cc-deny',
 ].join(', ')
-const REJECT_TEXT = /^(?:reject(?: all)?(?: cookies)?|decline(?: all)?|deny(?: all)?|refuse(?: all)?|only necessary|necessary only|use necessary cookies only|accept only necessary(?: cookies)?|disagree|continue without accepting|tout refuser|refuser(?: tout)?|continuer sans accepter|nur notwendige(?: cookies)?|alle ablehnen|ablehnen|rechazar(?: todo| todas)?|solo necesarias|rifiuta(?: tutti)?|alle weigeren|recusar(?: todos)?|رفض الكل|رفض الجميع)$/i
+const CMP_MANAGE_SELECTORS = [
+  '#onetrust-pc-btn-handler',
+  '#CybotCookiebotDialogBodyLevelButtonCustomize',
+  '#didomi-notice-learn-more-button', '[data-testid="learn-more-link"]',
+  '.didomi-learn-more-button',
+  '[data-testid="uc-customize-button"]', '[data-testid="uc-manage-button"]',
+  '.osano-cm-manage', '.fc-cta-manage-options', '.fc-cta-ManageOptions',
+  '#truste-show-consent', '#truste-consent-button',
+].join(', ')
+const CMP_SAVE_SELECTORS = [
+  '#onetrust-pc-sdk .save-preference-btn-handler',
+  '.save-preference-btn-handler',
+  '#CybotCookiebotDialogBodyButtonAccept',
+  '#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowSelection',
+  '[data-testid="uc-save-button"]',
+  '.osano-cm-save',
+  '#truste-consent-submit',
+  '.sp_choice_type_SAVE_AND_EXIT',
+].join(', ')
+const CMP_SCOPES = [
+  '#onetrust-banner-sdk', '#onetrust-pc-sdk', '#CybotCookiebotDialog',
+  '#didomi-host', '#didomi-popup', '#usercentrics-root',
+  '#truste-consent-track', '#truste-consent-content',
+  '.osano-cm-window', '.osano-cm-dialog',
+  '.fc-consent-root', '.fc-dialog-container',
+  'qc-cmp2-container', '#qc-cmp2-container', '[id^="sp_message_container"]', '.sp-message-container',
+  '#cmpbox', '.cmplz-cookiebanner', '.cky-consent-container',
+  '.iubenda-cs-container', '#tarteaucitronRoot', '.klaro',
+].join(', ')
+// First-party consent-manager frames get their own observer via consent-frames.ts.
+const CMP_FRAME_HOST_RE =
+  /(?:^|\.)(?:cookiebot\.com|onetrust\.com|cookielaw\.org|didomi\.io|usercentrics\.(?:eu|com)|privacy-mgmt\.com|sourcepoint\.com|sp-prod\.net|trustarc\.com|osano\.com|privacy-center\.org|fundingchoicesmessages\.google\.com|consensu\.org|quantcast\.com|iubenda\.com|cookieyes\.com|cookieinformation\.com|complianz\.nl)$/i
+const REJECT_TEXT = /^(?:reject(?: all)?(?: cookies| tracking| tracking technologies)?|decline(?: all)?(?: cookies)?|deny(?: all)?(?: cookies)?|refuse(?: all)?(?: cookies| tracking)?|disagree(?: to all)?(?: cookies)?|do not (?:accept|consent)(?: to)?(?: all)?(?: cookies)?|only (?:strictly )?necessary(?: cookies)?|necessary only|use (?:only )?(?:strictly )?necessary(?: cookies)?(?: only)?|accept (?:only )?(?:strictly )?necessary(?: cookies)?(?: only)?|required(?: cookies)? only|essential(?: cookies)? only|only essential(?: cookies)?|accept essential(?: cookies)?(?: only)?|strictly necessary(?: cookies)?(?: only)?|allow (?:only )?essential(?: cookies)?(?: only)?|continue without (?:accepting|consent|agreeing)|tout refuser|refuser(?: tout)?|tout rejeter|rejeter(?: tout)?|continuer sans accepter|nur notwendige(?: cookies)?|nur essenzielle?(?: cookies)?|alle ablehnen|ablehnen|rechazar(?: todo| todas)?(?: las cookies)?|solo necesarias|sólo necesarias|utilizar solo las necesarias|solo las necesarias|rifiuta(?: tutti)?|solo necessari|solo i necessari|alle weigeren|weigeren|alleen noodzakelijk(?:e cookies)?|recusar(?: todos)?|apenas necessários|رفض الكل|رفض الجميع|رفض|أرفض الكل)$/i
 const COOKIE_CONTEXT = /\b(?:cookies?|tracking technologies|consent preferences|consentement|confidentialité|datenschutz|privacidad|gdpr)\b|ملفات تعريف الارتباط/i
 const COOKIE_BANNER = '[id*="cookie" i], [class*="cookie" i], [id*="consent" i], [class*="consent" i], [aria-label*="cookie" i], [role="dialog"], dialog'
-const MANAGE_TEXT = /^(?:manage (?:cookies|preferences|choices|consent)|cookie settings|customi[sz]e(?: cookies)?|preferences|paramétrer|personnaliser|gérer (?:mes choix|les cookies)|einstellungen|إدارة التفضيلات)$/i
-const SAVE_TEXT = /^(?:save (?:my )?(?:preferences|choices|settings)|confirm (?:my )?(?:choices|selection)|allow selection|enregistrer (?:mes )?(?:choix|préférences)|auswahl (?:speichern|bestätigen)|حفظ التفضيلات)$/i
-const OPTIONAL_PURPOSE = /\b(?:analytics|analytical|anal[ií]tic\w*|estad[ií]stic\w*|statistics|statistical|statistik|statistic\w*|marketing|advertis\w*|publicit\w*|pubblicit\w*|personali[sz]\w*|personnalis\w*|personalizaci[oó]n|functional|performance|targeting|mesure)\b|الإعلانات|التحليلات/i
-const REQUIRED_PURPOSE = /\b(?:strictly necessary|necessary|essential|required|always (?:on|active)|nécessaires?|notwendig)\b/i
+const MANAGE_TEXT = /^(?:manage(?: (?:cookies|preferences|choices|consent|options|settings))?|cookie (?:settings|options|preferences)|privacy settings|more options|options|settings|customi[sz]e(?: cookies| choices| settings| preferences)?|preferences|paramétrer|personnaliser|gérer (?:mes choix|les cookies)|einstellungen|configurar|configuración|opzioni|instellingen|إدارة التفضيلات|إعدادات الكوكيز)$/i
+const SAVE_TEXT = /^(?:save(?: (?:my )?(?:preferences|choices|settings|selection|consent))?|confirm(?: (?:my )?(?:choices|selection|preferences|settings))?|allow (?:all )?selection|allow selected|save (?:&|and) (?:exit|close)|submit (?:preferences|choices|selection)|apply(?: choices)?|enregistrer(?: (?:mes )?(?:choix|préférences))?|enregistrer et quitter|confirmer(?: (?:mes )?choix)?|auswahl (?:speichern|bestätigen|erlauben)|auswahl bestätigen|guardar(?: (?:preferencias|selección))?|حفظ التفضيلات)$/i
+const OPTIONAL_PURPOSE = /\b(?:analytics|analytical|anal[ií]tic\w*|estad[ií]stic\w*|statistics|statistical|statistik|statistic\w*|marketing|advertis\w*|publicit\w*|pubblicit\w*|personali[sz]\w*|personnalis\w*|personalizaci[oó]n|functional|performance|targeting|mesure|measurement|profiling|remarketing|conversion|experiment|preferences|preferencias|préférences)\b|الإعلانات|التحليلات/i
+const REQUIRED_PURPOSE = /\b(?:strictly necessary|necessary|essential|required|always (?:on|active)|nécessaires?|obligatoires?|notwendig|estrictamente necesarias?|necesarias?|necessari[ao]?)\b/i
+
+function rootDocument(root: Document | ShadowRoot): Document {
+  return root.nodeType === 9 ? (root as Document) : (root.ownerDocument ?? (root as unknown as Document))
+}
+
+function isCmpFrame(root: Document | ShadowRoot): boolean {
+  try {
+    const location = rootDocument(root).defaultView?.location
+    return Boolean(location && CMP_FRAME_HOST_RE.test(location.hostname))
+  } catch {
+    return false
+  }
+}
+
+function shadowHost(el: HTMLElement): HTMLElement | null {
+  const root = el.getRootNode() as (ShadowRoot & { host?: HTMLElement }) | Document
+  return root && 'host' in root && root.host ? root.host : null
+}
 
 function cookieContext(el: HTMLElement): boolean {
+  if (el.closest(CMP_SCOPES)) return true
+  const host = shadowHost(el)
+  if (host && (host.matches(CMP_SCOPES) || host.closest(CMP_SCOPES) || /(?:cookie|consent|usercentrics|didomi|onetrust|osano|cmp2)/i.test(`${host.id} ${host.className}`))) {
+    return true
+  }
+  if (isCmpFrame(el.ownerDocument)) return true
   const banner = el.closest(COOKIE_BANNER)
   return Boolean(banner && !banner.matches('html, body, main, article') && COOKIE_CONTEXT.test((banner.textContent || '').slice(0, 8000)))
 }
 
+function isClickableControl(el: HTMLElement): boolean {
+  return el.matches('button, a, [role="button"], input[type="button"]') &&
+    isVisible(el) && !el.matches(':disabled, [aria-disabled="true"]') && !el.closest('#nova-risk-indicator')
+}
+
 export function findCookiePreferenceButtons(root: Document | ShadowRoot, mode: 'manage' | 'save'): HTMLElement[] {
   const pattern = mode === 'manage' ? MANAGE_TEXT : SAVE_TEXT
-  return [...root.querySelectorAll<HTMLElement>('button, a, [role="button"], input[type="button"]')].filter((el) => {
-    if (!isVisible(el) || el.matches(':disabled, [aria-disabled="true"]') || !cookieContext(el)) return false
+  const adapterSelectors = mode === 'manage' ? CMP_MANAGE_SELECTORS : CMP_SAVE_SELECTORS
+  const found = new Set<HTMLElement>()
+  for (const el of root.querySelectorAll<HTMLElement>(adapterSelectors)) {
+    if (isClickableControl(el)) found.add(el)
+  }
+  for (const el of root.querySelectorAll<HTMLElement>('button, a, [role="button"], input[type="button"]')) {
+    if (found.has(el) || !isClickableControl(el) || !cookieContext(el)) continue
     const label = (el.innerText || el.textContent || el.getAttribute('aria-label') || el.getAttribute('value') || '').replace(/\s+/g, ' ').trim()
-    return pattern.test(label)
-  })
+    if (pattern.test(label)) found.add(el)
+  }
+  return [...found]
 }
 
 export function findCookieOptOutControls(root: Document | ShadowRoot): HTMLElement[] {
@@ -66,17 +156,12 @@ export function findCookieOptOutControls(root: Document | ShadowRoot): HTMLEleme
 export function findCookieRejectButtons(root: Document | ShadowRoot): HTMLElement[] {
   const found = new Set<HTMLElement>()
   for (const el of root.querySelectorAll<HTMLElement>(CMP_REJECT_SELECTORS)) {
-    if (el.matches('button, a, [role="button"], input[type="button"]') &&
-        isVisible(el) && !el.matches(':disabled, [aria-disabled="true"]')) found.add(el)
+    if (isClickableControl(el)) found.add(el)
   }
   for (const el of root.querySelectorAll<HTMLElement>('button, [role="button"], a')) {
-    if (el.closest('pre, code, #nova-risk-indicator') || !isVisible(el) || el.matches(':disabled, [aria-disabled="true"]')) continue
+    if (found.has(el) || el.closest('pre, code, #nova-risk-indicator') || !isVisible(el) || el.matches(':disabled, [aria-disabled="true"]')) continue
     const label = ((el.innerText || el.textContent || '').trim() || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim()
-    if (!REJECT_TEXT.test(label)) continue
-    const banner = el.closest(COOKIE_BANNER)
-    if (!banner || banner.matches('html, body, main, article')) continue
-    const text = (banner.textContent || '').slice(0, 5000)
-    if (!COOKIE_CONTEXT.test(text)) continue
+    if (!REJECT_TEXT.test(label) || !cookieContext(el)) continue
     found.add(el)
   }
   return [...found]
@@ -94,7 +179,11 @@ export function observeCookieConsent(doc: Document): () => void {
       timer = undefined
       for (const root of roots) {
         // Common shadow-DOM CMP hosts. Closed roots cannot be inspected.
-        for (const host of root.querySelectorAll('#usercentrics-root, #cmpbox, #didomi-host, cookie-consent, consent-manager, [id*="cookie" i], [id*="consent" i]')) {
+        for (const host of root.querySelectorAll(
+          '#usercentrics-root, #cmpbox, #didomi-host, #onetrust-banner-sdk, #CybotCookiebotDialog, ' +
+          '.osano-cm-window, #truste-consent-track, .fc-consent-root, qc-cmp2-container, #qc-cmp2-container, ' +
+          '[id^="sp_message_container"], cookie-consent, consent-manager, [id*="cookie" i], [id*="consent" i]',
+        )) {
           if (host.shadowRoot && !roots.has(host.shadowRoot)) {
             roots.add(host.shadowRoot)
             observer.observe(host.shadowRoot, observerOptions)

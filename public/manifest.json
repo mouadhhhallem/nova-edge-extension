@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "minimum_chrome_version": "119",
   "name": "NOVA — Real-Time Threat & Message Shield",
-  "version": "0.3.10",
+  "version": "0.3.11",
   "description": "Real-time 3-dot threat shield, pre-load site blocking, webmail spam/phishing dots, and neural AI image & frame detection.",
   "icons": {
     "16": "icons/icon16.png",

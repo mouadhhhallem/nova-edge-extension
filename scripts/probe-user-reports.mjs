@@ -13,11 +13,20 @@ try {
     args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
   })
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker')
-  await worker.evaluate(async () => {
-    const key = 'nova_settings_v1'
-    const { [key]: old = {} } = await chrome.storage.local.get(key)
-    await chrome.storage.local.set({ [key]: { ...old, cloudEnrichment: false, adTrackerBlocking: true, aiImageCheck: true } })
-  })
+  const strict = process.env.NOVA_STRICT === '1'
+  const settingsPage = await context.newPage()
+  await settingsPage.goto(`chrome-extension://${new URL(worker.url()).host}/options.html`)
+  const updated = await settingsPage.evaluate((strictMode) => chrome.runtime.sendMessage({
+    type: 'UPDATE_SETTINGS',
+    patch: {
+      cloudEnrichment: false,
+      adTrackerBlocking: true,
+      aiImageCheck: true,
+      strictPrivacyMode: strictMode,
+    },
+  }), strict)
+  if (!updated?.ok) throw new Error(`Could not apply probe settings: ${JSON.stringify(updated)}`)
+  await settingsPage.close()
   const page = await context.newPage()
   if (process.env.NOVA_IMAGE_ONLY !== '1') {
     await page.goto('https://superadblocktest.com/', { waitUntil: 'domcontentloaded', timeout: 45000 })
@@ -39,7 +48,7 @@ try {
         }))
       return { completed, score, weak, accessibleRows }
     })
-    console.log('SUPERADBLOCKTEST', JSON.stringify(benchmark))
+    console.log(strict ? 'SUPERADBLOCKTEST_STRICT' : 'SUPERADBLOCKTEST', JSON.stringify(benchmark))
   }
 
   await page.goto('https://sightengine.com/which-image-is-ai', { waitUntil: 'domcontentloaded', timeout: 45000 })

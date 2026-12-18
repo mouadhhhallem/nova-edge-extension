@@ -203,4 +203,53 @@ export const EXTRA_TRACKER_DOMAINS: ReadonlyArray<string> = [
   'wzrkt.com',
   'xp.apple.com',
   'zenaps.com',
+  'sentry-cdn.com',
+  'd2wy8f7a9ursnm.cloudfront.net',
 ]
+
+// Opt-in Strict privacy mode adds the hosts below on top of Standard mode.
+// They stay reachable in Standard so consent banners can be declined locally
+// and social/video embeds keep working. Every SuperAdblockTest "accessible"
+// host from the 0.3.10 audit is covered here.
+export const STRICT_PRIVACY_DOMAINS: ReadonlyArray<string> = [
+  // Consent managers: blocked only in Strict so no CMP script runs at all.
+  'cdn.cookielaw.org',
+  'geolocation.onetrust.com',
+  'privacyportal.onetrust.com',
+  'consent.cookiebot.com',
+  'consentcdn.cookiebot.com',
+  'cookiebot.com',
+  'consent.trustarc.com',
+  'sdk.privacy-center.org',
+  'cdn.privacy-mgmt.com',
+  'app.usercentrics.eu',
+  'cmp.osano.com',
+  'fundingchoicesmessages.google.com',
+  // Social widgets / behavioral and OEM telemetry.
+  'siftscience.com',
+  'cdn.siftscience.com',
+  'graph.facebook.com',
+  'graph.instagram.com',
+  'i.instagram.com',
+  'widgets.pinterest.com',
+  'watson.telemetry.microsoft.com',
+  // Ad redirectors / video ad CDNs.
+  'redirector.googlevideo.com',
+  'ssl.p.jwpcdn.com',
+]
+
+// Query keys stripped from top-level navigation links in Strict mode.
+export const STRICT_TRACKING_QUERY_PARAMS: ReadonlyArray<string> = [
+  'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id',
+  'utm_name', 'utm_cid', 'utm_reader', 'utm_referrer', 'utm_social', 'utm_brand',
+  'utm_creative', 'utm_placement', 'utm_adgroup', 'utm_keyword', 'utm_matchtype',
+  'utm_device', 'utm_network', 'utm_target', 'utm_campaign_id', 'utm_adset',
+  'fbclid', 'gclid', 'dclid', 'gbraid', 'wbraid', 'msclkid', 'mc_eid', 'igshid',
+  'ttclid', 'twclid', 'yclid', '_hsenc', '_hsmi', 'vero_id', 'rb_clickid', 's_cid',
+  'wickedid', 'oly_anon_id', 'oly_enc_id',
+]
+
+export function strictDomainCovers(host: string): boolean {
+  const clean = host.toLowerCase().replace(/\.$/, '')
+  return STRICT_PRIVACY_DOMAINS.some((domain) => clean === domain || clean.endsWith(`.${domain}`))
+}

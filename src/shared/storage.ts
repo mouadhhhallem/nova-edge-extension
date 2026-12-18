@@ -88,6 +88,8 @@ export function normalizeSettings(raw: unknown): NovaSettings {
         : DEFAULT_SETTINGS.blockThirdPartyCookies,
     antiAdblockBypass:
       typeof data.antiAdblockBypass === 'boolean' ? data.antiAdblockBypass : DEFAULT_SETTINGS.antiAdblockBypass,
+    strictPrivacyMode:
+      typeof data.strictPrivacyMode === 'boolean' ? data.strictPrivacyMode : DEFAULT_SETTINGS.strictPrivacyMode,
     aiImageCheck: typeof data.aiImageCheck === 'boolean' ? data.aiImageCheck : DEFAULT_SETTINGS.aiImageCheck,
     cloudEnrichment: typeof data.cloudEnrichment === 'boolean' ? data.cloudEnrichment : DEFAULT_SETTINGS.cloudEnrichment,
     allowlist: sanitizeDomainList(data.allowlist),
