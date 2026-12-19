@@ -13,14 +13,130 @@ export function observeYoutubeAds(doc: Document): () => void {
     #movie_player.ad-showing video, #movie_player.ad-interrupting video {
       visibility: hidden !important;
     }
+    ytd-enforcement-message-view-model,
+    tp-yt-paper-dialog:has(ytd-enforcement-message-view-model),
+    ytd-popup-container ytd-enforcement-message-view-model {
+      display: none !important;
+    }
+    #toast:has(a[href*="support.google.com/youtube/answer/3037019"]),
+    ytd-toast:has(a[href*="support.google.com/youtube/answer/3037019"]),
+    snackbar-view-model:has(a[href*="support.google.com/youtube/answer/3037019"]),
+    .ytSnackbarContainerSnackbarContainer:has(a[href*="support.google.com/youtube/answer/3037019"]) {
+      display: none !important;
+    }
   `
   doc.documentElement.append(style)
+  const ANTI_ADBLOCK_NOTICE_RE =
+    /experienc(?:ing|e)\s+(?:playback\s+)?interruptions?|find out why|unterbrechungen|interrupci[oó]n|interrup[cç][aã]o|interruzioni|انقطاع/i
+  const ENFORCEMENT_TEXT_RE =
+    /ad blockers? (?:violate|are (?:not allowed|prohibited|blocked))|ad block(?:er|ing)? (?:is|are) (?:disabled|not allowed)|ad block(?:er)? detected|disable (?:your )?ad ?block|allow youtube ads/i
+  const ANTI_ADBLOCK_LINK = 'support.google.com/youtube/answer/3037019'
   let lastClickedSkip: HTMLElement | null = null
   let currentPlayer: HTMLElement | null = null
   let timer: number | undefined
   let activeVideo: HTMLVideoElement | null = null
   let original: { muted: boolean; rate: number } | undefined
   let seekKey = ''
+  const hiddenNodes = new Set<HTMLElement>()
+  const previousDisplay = new WeakMap<HTMLElement, { value: string; priority: string }>()
+  const hideNode = (el: Element | null): boolean => {
+    if (!(el instanceof view.HTMLElement)) return false
+    if (!hiddenNodes.has(el)) {
+      previousDisplay.set(el, {
+        value: el.style.getPropertyValue('display'),
+        priority: el.style.getPropertyPriority('display'),
+      })
+    }
+    el.style.setProperty('display', 'none', 'important')
+    el.dataset.novaAdblockHidden = 'true'
+    hiddenNodes.add(el)
+    return true
+  }
+  const suppressAntiAdblockNotices = (): void => {
+    // New bottom-left snackbar (Oct 2026+) and the legacy action toast. Only
+    // match the anti-adblock interruption wording or its help link, never
+    // ordinary notices such as "Link copied to clipboard".
+    for (const notice of doc.querySelectorAll<HTMLElement>('snackbar-view-model, #toast, ytd-toast')) {
+      const text = (notice.textContent || '').replace(/\s+/g, ' ').trim()
+      const hasHelpLink = Boolean(notice.querySelector(`a[href*="${ANTI_ADBLOCK_LINK}"]`))
+      if (!ANTI_ADBLOCK_NOTICE_RE.test(text) && !hasHelpLink) continue
+      const container = notice.matches('snackbar-view-model')
+        ? notice.closest<HTMLElement>('.ytSnackbarContainerSnackbarContainer, .ytSnackbarContainerOpened') ?? notice
+        : notice.id === 'toast'
+          ? notice
+          : notice.closest<HTMLElement>('#toast, ytd-toast') ?? notice
+      hideNode(container)
+    }
+    // Full-page "Ad blockers violate YouTube's Terms of Service" enforcement.
+    let enforcementHidden = false
+    for (const banner of doc.querySelectorAll<HTMLElement>('ytd-enforcement-message-view-model')) {
+      const dialog = banner.closest<HTMLElement>('tp-yt-paper-dialog, ytd-popup-container [role="dialog"], [role="dialog"]')
+      hideNode(dialog ?? banner)
+      if (dialog) hideNode(banner)
+      enforcementHidden = true
+    }
+    if (enforcementHidden) {
+      const backdrop = doc.querySelector<HTMLElement>('tp-yt-iron-overlay-backdrop.opened')
+      if (backdrop) hideNode(backdrop)
+    }
+    for (const dialog of doc.querySelectorAll<HTMLElement>('tp-yt-paper-dialog, [role="dialog"]')) {
+      if (dialog.dataset.novaAdblockHidden === 'true') continue
+      const text = (dialog.textContent || '').replace(/\s+/g, ' ').trim()
+      if (text.length > 4000 || !ENFORCEMENT_TEXT_RE.test(text)) continue
+      if (!/ad ?block/i.test(text) && !dialog.querySelector('ytd-enforcement-message-view-model')) continue
+      hideNode(dialog)
+      const backdrop = doc.querySelector<HTMLElement>('tp-yt-iron-overlay-backdrop.opened')
+      if (backdrop) hideNode(backdrop)
+      enforcementHidden = true
+    }
+    if (enforcementHidden) {
+      for (const el of [doc.documentElement, doc.body]) {
+        if (!el) continue
+        el.style.removeProperty('overflow')
+        el.style.removeProperty('pointer-events')
+      }
+    }
+  }
+  const NOTICE_CANDIDATE_SELECTOR =
+    'snackbar-view-model, ytd-toast, #toast, snackbar-container, ytd-enforcement-message-view-model, tp-yt-paper-dialog, tp-yt-iron-overlay-backdrop'
+  const noticeObserver = new view.MutationObserver((mutations) => {
+    for (const mutation of mutations) {
+      if (mutation.type === 'characterData') {
+        if (mutation.target.parentElement?.closest(NOTICE_CANDIDATE_SELECTOR)) {
+          suppressAntiAdblockNotices()
+          return
+        }
+        continue
+      }
+      if (mutation.type === 'attributes') {
+        const target = mutation.target instanceof view.Element ? mutation.target : null
+        if (target?.matches(NOTICE_CANDIDATE_SELECTOR) || target?.closest(NOTICE_CANDIDATE_SELECTOR)) {
+          suppressAntiAdblockNotices()
+          return
+        }
+        continue
+      }
+      for (const node of mutation.addedNodes) {
+        if (node.nodeType === 1 && (node as Element).matches(NOTICE_CANDIDATE_SELECTOR)) {
+          suppressAntiAdblockNotices()
+          return
+        }
+        if (node.nodeType === 1 && (node as Element).querySelector(NOTICE_CANDIDATE_SELECTOR)) {
+          suppressAntiAdblockNotices()
+          return
+        }
+        if (node.nodeType === 3 && node.parentElement?.closest(NOTICE_CANDIDATE_SELECTOR)) {
+          suppressAntiAdblockNotices()
+          return
+        }
+      }
+    }
+  })
+  noticeObserver.observe(doc.documentElement, {
+    childList: true, subtree: true, characterData: true,
+    attributes: true, attributeFilter: ['class', 'style', 'hidden', 'aria-hidden'],
+  })
+  suppressAntiAdblockNotices()
   const restore = (): void => {
     view.clearTimeout(timer)
     timer = undefined
@@ -106,7 +222,15 @@ export function observeYoutubeAds(doc: Document): () => void {
   return () => {
     playerObserver.disconnect()
     adObserver.disconnect()
+    noticeObserver.disconnect()
     restore()
+    for (const el of hiddenNodes) {
+      const previous = previousDisplay.get(el)
+      if (previous && previous.value) el.style.setProperty('display', previous.value, previous.priority)
+      else el.style.removeProperty('display')
+      delete el.dataset.novaAdblockHidden
+    }
+    hiddenNodes.clear()
     doc.removeEventListener('yt-navigate-finish', attachPlayerObserver)
     style.remove()
   }

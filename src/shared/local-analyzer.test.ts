@@ -158,6 +158,87 @@ test('analyzes phishing & spoofed emails as threat and normal work emails as saf
   assert.ok(threatMail.findings.some((f) => /spoofing|seed-phrase/i.test(f.title)))
 })
 
+test('email scan reads subject lines, unusual work requests and hidden link destinations', () => {
+  const cleanInvoice = analyzeMessageLocally('Invoice 4821 from Acme Supplies is attached.', {
+    senderText: 'Billing <billing@acmesupplies.com>',
+    subjectText: 'Invoice 4821 from Acme Supplies',
+    source: 'email',
+  })
+  assert.equal(cleanInvoice.severity, 'safe')
+  assert.equal(cleanInvoice.findings.length, 0)
+
+  const normalWork = analyzeMessageLocally(
+    'Weekly project sync notes and agenda for Tuesday. Pull request: https://github.com/mouadhhhallem/nova-edge-extension/pull/12',
+    {
+      senderText: 'Teammate <alex@github.com>',
+      subjectText: 'Weekly project sync notes and agenda for Tuesday',
+      source: 'email',
+    },
+  )
+  assert.equal(normalWork.severity, 'safe')
+  assert.equal(normalWork.findings.length, 0)
+
+  const suspiciousSubject = analyzeMessageLocally('Please review the attached project notes before Friday.', {
+    senderText: 'IT Desk <it@acme-supplies.com>',
+    subjectText: 'Your account has been suspended — action required',
+    source: 'email',
+  })
+  assert.equal(suspiciousSubject.severity, 'suspicious')
+  assert.ok(suspiciousSubject.findings.some((f) => /subject/i.test(f.explanation || f.title)))
+
+  const giftCardBec = analyzeMessageLocally(
+    'Hi, are you at your desk? I need you to purchase 5 gift cards for a client today and send me the codes.',
+    {
+      senderText: 'CEO <ceo@acme-supplies.com>',
+      subjectText: 'Quick favor',
+      source: 'email',
+    },
+  )
+  assert.equal(giftCardBec.severity, 'threat')
+  assert.ok(giftCardBec.findings.some((f) => /gift-card|business email/i.test(f.title)))
+
+  const bankChange = analyzeMessageLocally(
+    'Please use our updated bank details for the invoice. Wire the funds urgently.',
+    {
+      senderText: 'Accounts <accounts@acme-supplies.com>',
+      subjectText: 'Urgent: updated bank details for payment',
+      source: 'email',
+    },
+  )
+  assert.equal(bankChange.severity, 'threat')
+  assert.ok(bankChange.findings.some((f) => /payment-diversion|bank/i.test(f.title)))
+
+  const disguisedLink = analyzeMessageLocally(
+    'Please review the attached invoice in the portal.',
+    {
+      senderText: 'Billing <billing@acme-supplies.com>',
+      subjectText: 'Invoice 4822 ready for review',
+      links: [{ href: 'https://paypal-account-verify.xyz/login', text: 'https://paypal.com/billing' }],
+      source: 'email',
+    },
+  )
+  assert.equal(disguisedLink.severity, 'threat')
+  assert.ok(disguisedLink.findings.some((f) => /disguises the real destination/i.test(f.title)))
+  assert.ok(disguisedLink.findings.some((f) => /paypal/i.test(f.title)))
+
+  const hiddenMaliciousLink = analyzeMessageLocally('Open the shared document to view the invoice.', {
+    senderText: 'Billing <billing@acme-supplies.com>',
+    subjectText: 'Shared document',
+    links: [{ href: 'https://paypal-account-verify.xyz/login', text: 'Open document' }],
+    source: 'email',
+  })
+  assert.equal(hiddenMaliciousLink.severity, 'threat')
+  assert.ok(hiddenMaliciousLink.findings.some((f) => /paypal/i.test(f.title)))
+
+  const promoSubject = analyzeMessageLocally('Save big on your next order.', {
+    senderText: 'Deals <deals@shop.example>',
+    subjectText: 'LAST CHANCE: 50% off everything — final notice',
+    source: 'email',
+  })
+  assert.equal(promoSubject.severity, 'suspicious')
+  assert.notEqual(promoSubject.severity, 'threat')
+})
+
 test('scanUrlHybrid gracefully falls back to local analysis if cloud fails', async () => {
   const originalFetch = globalThis.fetch
   globalThis.fetch = async () => {

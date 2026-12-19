@@ -92,6 +92,11 @@ const OFFICIAL_BRAND_DOMAINS: ReadonlyArray<{ brand: string; domains: ReadonlyAr
   { brand: 'fedex', domains: ['fedex.com'] },
   { brand: 'ups', domains: ['ups.com'] },
   { brand: 'stripe', domains: ['stripe.com'] },
+  { brand: 'docusign', domains: ['docusign.com', 'docusign.net'] },
+  { brand: 'dropbox', domains: ['dropbox.com', 'dropboxusercontent.com'] },
+  { brand: 'adobe', domains: ['adobe.com'] },
+  { brand: 'linkedin', domains: ['linkedin.com'] },
+  { brand: 'discord', domains: ['discord.com', 'discord.gg'] },
 ]
 
 const RISKY_TLDS = new Set([
@@ -125,6 +130,14 @@ const SENSITIVE_PATH_RE = /(login|signin|sign-in|verify|secure|update|wallet|pas
 const JUNK_SCAM_HOST_RE = /(free-?movies?|hd-?stream|crack-?download|keygen|warez|cheat-?tool|mod-?apk|crypto-?doubler|claim-?airdrop|wallet-?connect|seed-?verify|support-?helpdesk|customer-?verify|secure-?update)/i
 
 const URL_IN_TEXT_RE = /https?:\/\/[^\s<>"')]+/gi
+
+function cleanUrlToken(raw: string): string {
+  return raw.trim().replace(/[),.;!?]+$/g, '')
+}
+
+function rootDomainOf(host: string): string {
+  return normalizeDomain(host).split('.').filter(Boolean).slice(-2).join('.')
+}
 
 export function normalizeDomain(host: string): string {
   return host.trim().toLowerCase().replace(/^\.+|\.+$/g, '')
@@ -621,10 +634,85 @@ const PHISHING_RULES: ReadonlyArray<PatternRule> = [
     explanation: 'Matches common SMS/email package-delivery phishing.',
   },
   {
-    pattern: /\.(exe|scr|vbs|hta|iso|lnk|ps1)\b/i,
+    pattern: /\.(exe|scr|vbs|js|jse|hta|iso|img|lnk|ps1|bat|cmd|msi)\b/i,
     weight: 48,
     title: 'High-risk executable attachment reference',
     explanation: 'References an executable or script file extension commonly used to deliver malware.',
+  },
+  {
+    pattern: /\b(?:purchase|buy|pick up)\b[\s\S]{0,45}\b(?:gift ?cards?|itunes cards?|steam cards?|google play cards?)\b[\s\S]{0,80}\b(?:send|share|photo|scratch|codes?|pin|numbers?|reply)\b|\b(?:gift ?cards?|itunes cards?|steam cards?|google play cards?)\b[\s\S]{0,60}\b(?:codes?|pin|scratch|photo|numbers?)\b[\s\S]{0,30}\b(?:send|reply|share|back)\b/i,
+    weight: 66,
+    title: 'Gift-card purchase / business email scam request',
+    explanation: 'Asks the recipient to buy gift cards and send the codes, a common business email compromise (BEC) pattern.',
+  },
+  {
+    pattern: /\b(?:updated?|new|changed?)\s+(?:bank|payment|payroll|wire)\s+(?:details?|account|instructions?)\b|\b(?:change|update)\s+(?:of\s+)?(?:bank details?|direct deposit|payroll)\b|\bwire (?:transfer|funds)\b[\s\S]{0,50}\b(?:urgent(?:ly)?|immediately|today|asap|discreet)\b/i,
+    weight: 52,
+    title: 'Business email compromise / payment-diversion wording',
+    explanation: 'Requests updated bank details or an urgent wire transfer, a common invoice/payroll diversion scam.',
+  },
+  {
+    pattern: /\b(?:share|send|provide|reply with|forward)\b[\s\S]{0,40}\b(?:verification code|one[- ]time code|otp|mfa code|2fa code|password)\b|\b(?:verification code|one[- ]time code|otp|mfa code|2fa code)\b[\s\S]{0,30}\b(?:share|send|provide|reply)\b/i,
+    weight: 48,
+    title: 'Request to share a password or one-time code',
+    explanation: 'Legitimate services do not ask you to reveal passwords or one-time verification codes by email.',
+  },
+  {
+    pattern: /\b(?:password|credentials?)\b[\s\S]{0,40}\b(?:expires?|will expire|expiring|must be changed)\b/i,
+    weight: 28,
+    title: 'Password-expiry phishing lure',
+    explanation: 'Uses a password-expiry warning, commonly paired with a fake login link.',
+  },
+  {
+    pattern: /\b(?:voicemail|voice message|e-?fax|fax|scanned document|shared document)\b[\s\S]{0,50}\b(?:listen|view|download|open|review|access)\b[\s\S]{0,100}https?:\/\//i,
+    weight: 40,
+    title: 'Fake voicemail / document notification lure',
+    explanation: 'Directs the reader to a link to hear a voicemail or open a document, a common credential-phishing lure.',
+  },
+  {
+    pattern: /\b(?:pay|send|transfer|deposit)\b[\s\S]{0,40}\b(?:in (?:bitcoin|btc|usdt|crypto(?:currency)?|gift cards?)|via (?:bitcoin|btc|usdt|crypto(?:currency)?|western union))\b/i,
+    weight: 48,
+    title: 'Untrusted payment method requested',
+    explanation: 'Requests payment through crypto, gift cards, or wire services often used by scammers.',
+  },
+  {
+    pattern: /\b(?:mailbox|storage|email) (?:is )?(?:full|almost full)|exceeded? (?:your )?(?:mailbox|storage) (?:quota|limit)/i,
+    weight: 28,
+    title: 'Fake mailbox quota / storage warning',
+    explanation: 'Uses a mailbox-full warning, a frequent phishing pretext for clicking a fake login link.',
+  },
+]
+
+const SUBJECT_RULES: ReadonlyArray<PatternRule> = [
+  {
+    pattern: /\b(?:account|profile|mailbox|email|payroll|invoice|payment|package|delivery|order|subscription|membership|card|wallet|password)\b[\s\S]{0,45}\b(?:suspended|locked|limited|restricted|terminated|deactivated|overdue|failed|declined|on hold|pending|expired|unusual|blocked)\b/i,
+    weight: 22,
+    title: 'Subject warns of an account, payment, or delivery problem',
+    explanation: 'Subject lines that claim an account or order problem are common in phishing and fake-invoice emails.',
+  },
+  {
+    pattern: /\b(?:verify|confirm|update|re-?activate|unlock|restore|validate|secure)\b[\s\S]{0,32}\b(?:account|identity|password|payment|billing|wallet|card|profile|login)\b/i,
+    weight: 18,
+    title: 'Subject asks to verify or update sensitive details',
+    explanation: 'Subject prompts the reader to confirm or update account, login, or payment details.',
+  },
+  {
+    pattern: /\b(?:final (?:notice|warning)|action required|immediate action|urgent(?:ly)?|act now|last chance|expires? (?:today|soon|in \d+)|within 24 hours|last warning)\b/i,
+    weight: 16,
+    title: 'Subject uses urgency or pressure wording',
+    explanation: 'Creates artificial time pressure in the subject line to rush the reader into acting.',
+  },
+  {
+    pattern: /\b(?:congratulations|you(?:'ve| have)? won|winner|claim your|free gift|reward waiting|selected for)\b/i,
+    weight: 16,
+    title: 'Subject uses prize or reward bait',
+    explanation: 'Prize, reward, or winner wording in the subject line is typical of spam and advance-fee scams.',
+  },
+  {
+    pattern: /\b(?:\d{2,3}%\s*off|save up to \d+%|last chance|flash sale|mega sale|clearance|free trial|special offer|exclusive deal)\b/i,
+    weight: 18,
+    title: 'Subject promotes a discount or limited-time sale',
+    explanation: 'Discount and countdown wording in the subject line is typical of bulk promotional spam.',
   },
 ]
 
@@ -655,10 +743,14 @@ const SPAM_PROMO_RULES: ReadonlyArray<PatternRule> = [
   },
 ]
 
+export type MessageLinkInput = string | { href: string; text?: string }
+
 export function analyzeMessageLocally(
   rawText: string,
   options?: {
     senderText?: string
+    subjectText?: string
+    links?: ReadonlyArray<MessageLinkInput>
     source?: 'selection' | 'email'
     isSpamFolder?: boolean
     settings?: Pick<NovaSettings, 'allowlist' | 'allowedUrls' | 'blocklist' | 'userOverrides'>
@@ -692,6 +784,22 @@ export function analyzeMessageLocally(
         explanation: rule.explanation,
         severity: rule.weight >= 60 ? 'threat' : 'suspicious',
       })
+    }
+  }
+
+  // Email subjects carry their own pressure/bait wording and are scanned
+  // separately so the UI can attribute risk to the subject line.
+  const subject = options?.subjectText?.trim() ?? ''
+  if (subject) {
+    for (const rule of SUBJECT_RULES) {
+      if (rule.pattern.test(subject)) {
+        score += rule.weight
+        findings.push({
+          title: rule.title,
+          explanation: `${rule.explanation} Subject: "${subject.slice(0, 100)}".`,
+          severity: 'suspicious',
+        })
+      }
     }
   }
 
@@ -751,12 +859,51 @@ export function analyzeMessageLocally(
     }
   }
 
-  const urls = text.match(URL_IN_TEXT_RE) ?? []
-  for (const embeddedUrl of urls.slice(0, 5)) {
-    const urlReport = analyzeUrlLocally(embeddedUrl, options?.settings)
+  const dedupeLinked = new Set<string>()
+  const linkedUrls: Array<{ href: string; text?: string }> = []
+  const addLinkedUrl = (href: string, linkText?: string): void => {
+    const clean = cleanUrlToken(href)
+    if (!/^https?:\/\//i.test(clean)) return
+    const dedupeKey = `${clean}|${linkText ?? ''}`
+    if (dedupeLinked.has(dedupeKey) || linkedUrls.length >= 12) return
+    dedupeLinked.add(dedupeKey)
+    linkedUrls.push(linkText !== undefined ? { href: clean, text: linkText } : { href: clean })
+  }
+  for (const input of options?.links ?? []) {
+    if (typeof input === 'string') addLinkedUrl(input)
+    else if (input && typeof input.href === 'string') addLinkedUrl(input.href, input.text)
+  }
+  for (const embeddedUrl of text.match(URL_IN_TEXT_RE) ?? []) addLinkedUrl(embeddedUrl)
+
+  const findingKeys = new Set(findings.map((f) => `${f.title}|${f.explanation}`))
+  for (const link of linkedUrls) {
+    let hrefHost = ''
+    try {
+      hrefHost = normalizeDomain(new URL(link.href).hostname)
+    } catch {
+      continue
+    }
+    if (!hrefHost) continue
+    // Visible anchor text that claims a different domain than the real href is
+    // a strong phishing indicator (e.g. "paypal.com" text linking elsewhere).
+    const shownDomain = (link.text || '').trim().match(
+      /^(?:https?:\/\/)?((?:[a-z0-9-]+\.)+[a-z]{2,})(?:[/:?#]|\s|$)/i,
+    )?.[1]
+    if (shownDomain && rootDomainOf(shownDomain) !== rootDomainOf(hrefHost)) {
+      score += 50
+      findings.push({
+        title: 'Link text disguises the real destination',
+        explanation: `Displayed address "${shownDomain}" points to "${hrefHost}".`,
+        severity: 'suspicious',
+      })
+    }
+    const urlReport = analyzeUrlLocally(link.href, options?.settings)
     if (urlReport.severity === 'threat' || urlReport.severity === 'suspicious') {
       score = Math.max(score + 20, urlReport.riskScore ?? 50)
       for (const f of urlReport.findings.slice(0, 2)) {
+        const key = `${f.title}|${f.explanation}`
+        if (findingKeys.has(key)) continue
+        findingKeys.add(key)
         findings.push(f)
       }
     }
@@ -764,6 +911,9 @@ export function analyzeMessageLocally(
 
   const boundedScore = Math.min(100, score)
   const severity = scoreToSeverity(boundedScore)
+  // Low-weight observations below the caution threshold do not produce
+  // findings on an email that is still safe.
+  if (severity === 'safe') findings.length = 0
   const verdict =
     severity === 'threat'
       ? 'High-confidence scam or phishing'

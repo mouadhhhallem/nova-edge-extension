@@ -1,36 +1,106 @@
-import { analyzeMessageLocally } from './shared/local-analyzer.ts'
+import { analyzeMessageLocally, analyzeUrlLocally } from './shared/local-analyzer.ts'
 import { toneForSeverity } from './shared/severity.ts'
 import { loadSettings } from './shared/storage.ts'
+import {
+  extractMailboxRows,
+  extractOpenEmail,
+  type MailLink,
+  type MailRowData,
+  type OpenEmailData,
+} from './shared/webmail-extract.ts'
 import type { ExtensionEvent, NovaSettings, ScanReport } from './shared/types.ts'
 
 const DOT_ATTR = 'data-nova-mail-scanned'
 const POPOVER_ID = 'nova-mail-popover'
+const BANNER_CLASS = 'nova-mail-banner'
 
-type MailRowExtract = {
-  key: string
+type LinkScan = MailLink & {
+  host: string
+  report: ScanReport
+}
+
+type MailScan = {
+  report: ScanReport
+  links: LinkScan[]
+  scope: 'preview' | 'full'
+  scannedChars: number
+  sourceText: string
+}
+
+type MailDisplay = {
   sender: string
   subject: string
-  snippet: string
-  isSpamFolder: boolean
-  anchorEl: HTMLElement
+  snippet?: string
+  body?: string
+  links: MailLink[]
+  isSpamFolder?: boolean
 }
 
 void initNovaWebmailDots()
 
-function detectSpamOrJunkView(): boolean {
-  const href = window.location.href.toLowerCase()
-  if (href.includes('#spam') || href.includes('/spam') || href.includes('/junkemail') || href.includes('folder=junk')) {
-    return true
+function scanMail(
+  mail: MailDisplay,
+  settings: NovaSettings,
+  scope: 'preview' | 'full',
+): MailScan {
+  const content = scope === 'full' ? (mail.body || mail.snippet || '') : (mail.snippet || '')
+  const scanText = [mail.subject, content].filter(Boolean).join('\n').trim()
+  const report = analyzeMessageLocally(scanText, {
+    senderText: mail.sender,
+    subjectText: mail.subject,
+    links: mail.links,
+    source: 'email',
+    isSpamFolder: Boolean(mail.isSpamFolder),
+    settings,
+  })
+
+  const seen = new Set<string>()
+  const links: LinkScan[] = []
+  for (const link of mail.links) {
+    if (seen.has(link.href)) continue
+    seen.add(link.href)
+    let host = ''
+    try {
+      host = new URL(link.href).hostname.replace(/^www\./i, '')
+    } catch {
+      continue
+    }
+    links.push({ ...link, host, report: analyzeUrlLocally(link.href, settings) })
   }
-  const title = (document.title || '').toLowerCase()
-  if (/\b(spam|junk)\b/.test(title)) return true
-  const banner = document.body?.innerText.slice(0, 800).toLowerCase() || ''
-  return banner.includes('messages that have been in spam') || banner.includes('junk email folder')
+  links.sort((a, b) => (b.report.riskScore ?? 0) - (a.report.riskScore ?? 0))
+
+  return {
+    report,
+    links: links.slice(0, 8),
+    scope,
+    scannedChars: scanText.length,
+    sourceText: scope === 'full' ? mail.body || mail.snippet || '' : mail.snippet || '',
+  }
+}
+
+function colorForSeverity(severity: ScanReport['severity']): string {
+  switch (severity) {
+    case 'safe':
+      return '#22b14c'
+    case 'suspicious':
+      return '#ebd015'
+    case 'threat':
+      return '#d62828'
+    default:
+      return '#8b949e'
+  }
+}
+
+function toneColor(tone: string): string {
+  if (tone === 'safe') return '#16a34a'
+  if (tone === 'caution') return '#b45309'
+  if (tone === 'danger') return '#b91c1c'
+  return '#6b7280'
 }
 
 async function initNovaWebmailDots(): Promise<void> {
   let settings: NovaSettings = await loadSettings()
-  const reportCache = new Map<string, ScanReport>()
+  const scanCache = new Map<string, MailScan>()
 
   const popoverHost = document.createElement('div')
   popoverHost.id = POPOVER_ID
@@ -45,31 +115,45 @@ async function initNovaWebmailDots(): Promise<void> {
       :host { all: initial; font-family: "Segoe UI", system-ui, sans-serif; }
       .card {
         pointer-events: auto;
-        width: 310px;
+        width: 332px;
+        max-height: min(500px, calc(100vh - 90px));
+        overflow-y: auto;
         padding: 12px 14px;
         border-radius: 12px;
         border: 1px solid rgba(25, 30, 38, 0.16);
-        background: rgba(250, 251, 253, 0.97);
+        background: rgba(250, 251, 253, 0.98);
         box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
         color: #161b22;
         font-size: 12px;
       }
       .card[hidden] { display: none; }
-      .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-      .title { font-weight: 700; font-size: 13px; }
+      .row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+      .title { font-weight: 700; font-size: 13px; line-height: 1.35; }
       .dot-inline {
         width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 6px;
-        border: 1px solid rgba(0,0,0,0.45);
+        border: 1px solid rgba(0,0,0,0.45); vertical-align: -1px;
       }
       .dot-inline[data-tone="safe"] { background: #22b14c; }
       .dot-inline[data-tone="caution"] { background: #ebd015; }
       .dot-inline[data-tone="danger"] { background: #d62828; }
-      .close { border: 0; background: transparent; cursor: pointer; color: #57606a; font-weight: 600; }
-      .meta { margin: 6px 0; color: #4b5563; font-size: 11px; word-break: break-word; }
-      .findings { margin: 6px 0 10px; padding-left: 16px; }
-      .findings li + li { margin-top: 4px; }
+      .dot-inline[data-tone="unknown"] { background: #8b949e; }
+      .close { border: 0; background: transparent; cursor: pointer; color: #57606a; font-weight: 600; font-size: 11px; padding: 2px 4px; flex-shrink: 0; }
+      .meta { margin: 7px 0 2px; color: #374151; font-size: 11px; line-height: 1.45; word-break: break-word; }
+      .meta strong { color: #111827; }
+      .scope { margin: 5px 0 0; color: #6b7280; font-size: 10px; }
+      .findings { margin: 8px 0 2px; padding-left: 16px; }
+      .findings li + li { margin-top: 6px; }
+      .f-title { font-weight: 600; color: #111827; }
+      .f-why { display: block; color: #6b7280; font-size: 10.5px; line-height: 1.35; margin-top: 1px; }
+      .links-head { margin: 9px 0 4px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #6b7280; }
+      .links { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+      .link-row { display: flex; align-items: baseline; gap: 6px; line-height: 1.35; }
+      .link-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; position: relative; top: -1px; }
+      .link-host { font-weight: 600; color: #1f2937; word-break: break-all; }
+      .link-verdict { color: #6b7280; font-size: 10.5px; }
+      .hint { margin: 8px 0 0; color: #6b7280; font-size: 10.5px; line-height: 1.4; }
       .deep-btn {
-        width: 100%; border: 0; border-radius: 8px; padding: 7px 10px;
+        width: 100%; margin-top: 10px; border: 0; border-radius: 8px; padding: 7px 10px;
         background: #1f2328; color: #ffffff; font-weight: 600; font-size: 12px; cursor: pointer;
       }
       .deep-btn:hover { background: #32383f; }
@@ -80,7 +164,11 @@ async function initNovaWebmailDots(): Promise<void> {
         <button class="close" id="m-close" type="button">Close</button>
       </div>
       <div class="meta" id="m-meta"></div>
+      <div class="scope" id="m-scope"></div>
       <ul class="findings" id="m-findings"></ul>
+      <div class="links-head" id="m-links-head" hidden></div>
+      <ul class="links" id="m-links"></ul>
+      <p class="hint" id="m-hint" hidden></p>
       <button class="deep-btn" id="m-deep" type="button">Deep scan with NOVA</button>
     </div>
   `
@@ -89,7 +177,11 @@ async function initNovaWebmailDots(): Promise<void> {
   const mDot = shadow.querySelector<HTMLElement>('#m-dot')
   const mVerdict = shadow.querySelector<HTMLElement>('#m-verdict')
   const mMeta = shadow.querySelector<HTMLElement>('#m-meta')
+  const mScope = shadow.querySelector<HTMLElement>('#m-scope')
   const mFindings = shadow.querySelector<HTMLUListElement>('#m-findings')
+  const mLinksHead = shadow.querySelector<HTMLElement>('#m-links-head')
+  const mLinks = shadow.querySelector<HTMLUListElement>('#m-links')
+  const mHint = shadow.querySelector<HTMLElement>('#m-hint')
   const mClose = shadow.querySelector<HTMLButtonElement>('#m-close')
   const mDeep = shadow.querySelector<HTMLButtonElement>('#m-deep')
   let activeEmailText = ''
@@ -110,150 +202,277 @@ async function initNovaWebmailDots(): Promise<void> {
 
   document.documentElement.append(popoverHost)
 
-  function showEmailPopover(anchor: HTMLElement, extract: MailRowExtract, report: ScanReport): void {
-    if (!card || !mDot || !mVerdict || !mMeta || !mFindings) return
+  function showMailPopover(anchor: HTMLElement, mail: MailDisplay, scan: MailScan): void {
+    if (!card || !mDot || !mVerdict || !mMeta || !mScope || !mFindings || !mLinksHead || !mLinks || !mHint) return
+    const { report } = scan
     const tone = toneForSeverity(report.severity)
     mDot.dataset.tone = tone
-    mVerdict.textContent = `${report.verdict} (${report.riskScore ?? 0}/100)`
-    mMeta.textContent = `${extract.sender ? extract.sender + ' — ' : ''}${extract.subject}`
-    mFindings.replaceChildren()
+    mVerdict.textContent = `${report.verdict}${typeof report.riskScore === 'number' ? ` (${report.riskScore}/100)` : ''}`
 
+    mMeta.replaceChildren()
+    if (mail.sender) {
+      const senderLine = document.createElement('div')
+      const strong = document.createElement('strong')
+      strong.textContent = 'From: '
+      senderLine.append(strong, document.createTextNode(mail.sender))
+      mMeta.append(senderLine)
+    }
+    if (mail.subject) {
+      const subjectLine = document.createElement('div')
+      const strong = document.createElement('strong')
+      strong.textContent = 'Subject: '
+      subjectLine.append(strong, document.createTextNode(mail.subject))
+      mMeta.append(subjectLine)
+    }
+
+    const charLabel = scan.scannedChars.toLocaleString()
+    const linkCount = mail.links.length
+    mScope.textContent = scan.scope === 'full'
+      ? `Full email scanned: subject + body (${charLabel} chars${linkCount ? `, ${linkCount} link${linkCount === 1 ? '' : 's'}` : ''})`
+      : `Subject + preview scanned (${charLabel} chars${linkCount ? `, ${linkCount} link${linkCount === 1 ? '' : 's'}` : ''})`
+
+    mFindings.replaceChildren()
     if (report.findings.length === 0) {
       const li = document.createElement('li')
-      li.textContent = 'No phishing, spam, or sender spoofing indicators detected.'
+      li.textContent = scan.scope === 'full'
+        ? 'No phishing, scam, or spam indicators found in the subject, body, or links.'
+        : 'No phishing, spam, or sender spoofing indicators found in this preview.'
       mFindings.append(li)
     } else {
-      for (const f of report.findings.slice(0, 5)) {
+      for (const finding of report.findings.slice(0, 6)) {
         const li = document.createElement('li')
-        li.textContent = f.title
+        const title = document.createElement('span')
+        title.className = 'f-title'
+        title.textContent = finding.title
+        const why = document.createElement('span')
+        why.className = 'f-why'
+        why.textContent = finding.explanation
+        li.append(title, why)
         mFindings.append(li)
       }
     }
 
-    activeEmailText = `${extract.sender}\n${extract.subject}\n${extract.snippet}`.trim()
+    mLinks.replaceChildren()
+    mLinksHead.hidden = scan.links.length === 0
+    if (scan.links.length > 0) {
+      mLinksHead.textContent = `Links found (${scan.links.length})`
+      for (const link of scan.links.slice(0, 5)) {
+        const li = document.createElement('li')
+        li.className = 'link-row'
+        li.title = link.href
+        const dot = document.createElement('span')
+        dot.className = 'link-dot'
+        dot.style.background = colorForSeverity(link.report.severity)
+        const host = document.createElement('span')
+        host.className = 'link-host'
+        host.textContent = link.host
+        const verdict = document.createElement('span')
+        verdict.className = 'link-verdict'
+        verdict.textContent = link.report.severity === 'safe'
+          ? 'looks okay'
+          : `${link.report.verdict}${typeof link.report.riskScore === 'number' ? ` (${link.report.riskScore})` : ''}`
+        verdict.style.color = link.report.severity === 'safe' ? '#6b7280' : toneColor(toneForSeverity(link.report.severity))
+        li.append(dot, host, verdict)
+        mLinks.append(li)
+      }
+    }
+
+    mHint.hidden = scan.scope === 'full'
+    mHint.textContent = scan.scope === 'full' ? '' : 'Tip: open the email and NOVA scans the full body and every link automatically.'
+
+    activeEmailText = [mail.sender, mail.subject, scan.sourceText].filter(Boolean).join('\n').trim()
     const rect = anchor.getBoundingClientRect()
-    popoverHost.style.left = `${Math.min(window.innerWidth - 326, Math.max(12, rect.left + 18))}px`
-    popoverHost.style.top = `${Math.min(window.innerHeight - 260, Math.max(48, rect.top - 10))}px`
+    popoverHost.style.left = `${Math.min(window.innerWidth - 350, Math.max(12, rect.left + 18))}px`
+    popoverHost.style.top = `${Math.min(window.innerHeight - 330, Math.max(48, rect.top - 10))}px`
     card.hidden = false
   }
 
-  function extractRows(): Array<{ row: HTMLElement; data: MailRowExtract }> {
-    const results: Array<{ row: HTMLElement; data: MailRowExtract }> = []
-    const host = window.location.hostname.toLowerCase()
-    const isSpamFolder = detectSpamOrJunkView()
+  let openScanState: { key: string; data: OpenEmailData; scan: MailScan; banner: HTMLElement } | null = null
+  const dismissedOpenEmails = new Set<string>()
 
-    if (host.includes('mail.google.com')) {
-      const rows = document.querySelectorAll<HTMLElement>('tr.zA')
-      rows.forEach((row) => {
-        const emailEl = row.querySelector<HTMLElement>('span[email], .yP[email], .zF[email], [email]')
-        const senderEmail = emailEl?.getAttribute('email') || ''
-        const senderName =
-          emailEl?.getAttribute('name') ||
-          emailEl?.textContent?.trim() ||
-          row.querySelector<HTMLElement>('.yW, .yP, .zF')?.textContent?.trim() ||
-          ''
-        const sender = senderEmail ? `${senderName} <${senderEmail}>` : senderName
-        const subject = row.querySelector<HTMLElement>('.bog, .y6')?.textContent?.trim() || ''
-        const snippet = row.querySelector<HTMLElement>('.y2')?.textContent?.trim() || ''
-        const anchorEl = row.querySelector<HTMLElement>('.yW, td.yX') || row
-        const key = `${isSpamFolder ? 'spam' : 'box'}|${sender}|${subject}`.slice(0, 190)
-        if (sender || subject) {
-          results.push({ row, data: { key, sender, subject, snippet, isSpamFolder, anchorEl } })
-        }
-      })
-      return results
-    }
-
-    if (host.includes('outlook.')) {
-      const rows = document.querySelectorAll<HTMLElement>('div[role="option"], [data-convid]')
-      rows.forEach((row) => {
-        const aria = row.getAttribute('aria-label') || ''
-        const text = (row.innerText || aria).trim()
-        if (!text) return
-        const lines = text.split('\n').map((l) => l.trim()).filter(Boolean)
-        const sender = lines[0] || ''
-        const subject = lines[1] || aria
-        const snippet = lines.slice(2).join(' ')
-        const key = `${isSpamFolder ? 'spam' : 'box'}|${row.getAttribute('data-convid') || `${sender}|${subject}`}`.slice(0, 190)
-        results.push({ row, data: { key, sender, subject, snippet, isSpamFolder, anchorEl: row } })
-      })
-      return results
-    }
-
-    if (host.includes('mail.yahoo.com') || host.includes('mail.proton.me')) {
-      const selector = host.includes('yahoo')
-        ? '[data-test-id="message-list-item"]'
-        : '[data-testid^="message-item"]'
-      const rows = document.querySelectorAll<HTMLElement>(selector)
-      rows.forEach((row) => {
-        const text = (row.innerText || '').trim()
-        if (!text) return
-        const lines = text.split('\n').map((l) => l.trim()).filter(Boolean)
-        const sender = lines[0] || ''
-        const subject = lines[1] || ''
-        const snippet = lines.slice(2).join(' ')
-        const key = `${isSpamFolder ? 'spam' : 'box'}|${sender}|${subject}`.slice(0, 190)
-        results.push({ row, data: { key, sender, subject, snippet, isSpamFolder, anchorEl: row } })
-      })
-      return results
-    }
-
-    const demoRows = document.querySelectorAll<HTMLElement>('[data-nova-mail-row]')
-    demoRows.forEach((row) => {
-      const sender = row.dataset.sender || ''
-      const subject = row.dataset.subject || ''
-      const snippet = row.dataset.snippet || row.innerText || ''
-      const rowSpam = row.dataset.spam === 'true' || isSpamFolder
-      const anchorEl = row.querySelector<HTMLElement>('[data-nova-mail-anchor]') || row
-      const key = `${rowSpam ? 'spam' : 'box'}|${sender}|${subject}`.slice(0, 190)
-      if (key) results.push({ row, data: { key, sender, subject, snippet, isSpamFolder: rowSpam, anchorEl } })
-    })
-
-    return results
+  function removeOpenBanner(): void {
+    if (openScanState?.banner) openScanState.banner.remove()
+    openScanState = null
   }
 
-  function colorForSeverity(severity: ScanReport['severity']): string {
-    switch (severity) {
-      case 'safe':
-        return '#22b14c'
-      case 'suspicious':
-        return '#ebd015'
-      case 'threat':
-        return '#d62828'
-      default:
-        return '#8b949e'
+  function resetDots(): void {
+    document.querySelectorAll('.nova-mail-dot').forEach((el) => el.remove())
+    document.querySelectorAll(`[${DOT_ATTR}]`).forEach((el) => el.removeAttribute(DOT_ATTR))
+  }
+
+  function openDeepScan(data: OpenEmailData): void {
+    const text = [data.sender, data.subject, data.body].filter(Boolean).join('\n').trim()
+    if (!text) return
+    void chrome.runtime.sendMessage({ type: 'SCAN_SELECTION', text, deep: true }).catch((error) => {
+      console.warn('NOVA webmail deep scan unavailable:', error)
+    })
+  }
+
+  function createOpenBanner(data: OpenEmailData, scan: MailScan): HTMLElement {
+    const { report } = scan
+    const tone = toneForSeverity(report.severity)
+    const accent = toneColor(tone)
+    const softBackground = tone === 'danger'
+      ? '#fef2f2'
+      : tone === 'caution'
+        ? '#fffbeb'
+        : tone === 'safe'
+          ? '#f0fdf4'
+          : '#f8fafc'
+
+    const banner = document.createElement('div')
+    banner.className = BANNER_CLASS
+    banner.setAttribute('data-nova-mail-banner', data.key)
+    banner.style.cssText = [
+      'display:flex',
+      'align-items:center',
+      'gap:8px',
+      'flex-wrap:wrap',
+      'margin:8px 0',
+      'padding:7px 10px',
+      'border-radius:10px',
+      `border:1px solid ${accent}55`,
+      `border-left:4px solid ${accent}`,
+      `background:${softBackground}`,
+      'color:#111827',
+      'font:12px/1.4 "Segoe UI", system-ui, sans-serif',
+      'box-sizing:border-box',
+    ].join(';')
+
+    const dot = document.createElement('span')
+    dot.style.cssText = `width:10px;height:10px;border-radius:50%;flex-shrink:0;background:${colorForSeverity(report.severity)};border:1px solid rgba(0,0,0,0.35);`
+
+    const textWrap = document.createElement('span')
+    textWrap.style.cssText = 'flex:1 1 240px;min-width:0;'
+    const headLine = document.createElement('span')
+    headLine.style.cssText = 'display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'
+    const title = document.createElement('strong')
+    title.textContent = `NOVA Mail: ${report.verdict}`
+    const meta = document.createElement('span')
+    const linkCount = data.links.length
+    meta.textContent = ` · ${scan.scannedChars.toLocaleString()} chars scanned${linkCount ? ` · ${linkCount} link${linkCount === 1 ? '' : 's'}` : ''}`
+    meta.style.cssText = 'color:#4b5563;font-size:11px;'
+    headLine.append(title, meta)
+    const detail = document.createElement('span')
+    const topFinding = report.findings[0]?.title
+    detail.textContent = topFinding
+      ? `${topFinding}${report.findings.length > 1 ? ` (+${report.findings.length - 1} more)` : ''}`
+      : 'subject, body, and links checked'
+    detail.style.cssText = 'display:block;color:#4b5563;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'
+    detail.title = detail.textContent
+    textWrap.append(headLine, detail)
+
+    const actions = document.createElement('span')
+    actions.style.cssText = 'display:inline-flex;gap:5px;flex-shrink:0;align-items:center;'
+    const buttonStyle = 'border:1px solid #cbd5e1;background:#ffffff;color:#111827;border-radius:7px;padding:4px 8px;font:600 11px "Segoe UI",system-ui,sans-serif;cursor:pointer;'
+    const detailsBtn = document.createElement('button')
+    detailsBtn.type = 'button'
+    detailsBtn.className = 'nova-mail-banner-details'
+    detailsBtn.textContent = 'Details'
+    detailsBtn.style.cssText = buttonStyle
+    detailsBtn.addEventListener('click', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      showMailPopover(detailsBtn, data, scan)
+    })
+    const deepBtn = document.createElement('button')
+    deepBtn.type = 'button'
+    deepBtn.className = 'nova-mail-banner-deep'
+    deepBtn.textContent = 'Deep scan'
+    deepBtn.style.cssText = `${buttonStyle}background:#1f2328;border-color:#1f2328;color:#ffffff;`
+    deepBtn.addEventListener('click', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      openDeepScan(data)
+    })
+    const dismissBtn = document.createElement('button')
+    dismissBtn.type = 'button'
+    dismissBtn.textContent = '×'
+    dismissBtn.title = 'Hide NOVA banner for this message'
+    dismissBtn.setAttribute('aria-label', 'Hide NOVA mail banner')
+    dismissBtn.style.cssText = 'border:0;background:transparent;color:#6b7280;font:700 15px/1 "Segoe UI",system-ui,sans-serif;cursor:pointer;padding:1px 3px;'
+    dismissBtn.addEventListener('click', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      dismissedOpenEmails.add(data.key)
+      banner.remove()
+      if (openScanState?.banner === banner) openScanState = null
+    })
+    actions.append(detailsBtn, deepBtn, dismissBtn)
+
+    banner.append(dot, textWrap, actions)
+    return banner
+  }
+
+  function scanOpenEmail(): void {
+    if (!settings.webmailDots) {
+      removeOpenBanner()
+      return
     }
+    const open = extractOpenEmail(document, window.location.href)
+    if (!open || dismissedOpenEmails.has(open.key)) {
+      removeOpenBanner()
+      return
+    }
+    if (openScanState && openScanState.key === open.key && openScanState.banner.isConnected) return
+
+    removeOpenBanner()
+    const cacheKey = `full:${open.key}`
+    let scan = scanCache.get(cacheKey)
+    if (!scan) {
+      scan = scanMail({
+        sender: open.sender,
+        subject: open.subject,
+        body: open.body,
+        links: open.links,
+        isSpamFolder: open.isSpamFolder,
+      }, settings, 'full')
+      scanCache.set(cacheKey, scan)
+    }
+    const banner = createOpenBanner(open, scan)
+    if (open.bodyElement !== open.container && open.bodyElement.parentElement) {
+      open.bodyElement.parentElement.insertBefore(banner, open.bodyElement)
+    } else {
+      open.container.prepend(banner)
+    }
+    openScanState = { key: open.key, data: open, scan, banner }
   }
 
   function scanInboxRows(): void {
     if (!settings.webmailDots) {
-      document.querySelectorAll('.nova-mail-dot').forEach((el) => el.remove())
-      document.querySelectorAll(`[${DOT_ATTR}]`).forEach((el) => el.removeAttribute(DOT_ATTR))
+      resetDots()
+      document.querySelectorAll(`.${BANNER_CLASS}`).forEach((el) => el.remove())
+      openScanState = null
       return
     }
 
-    for (const { row, data } of extractRows()) {
-      if (row.getAttribute(DOT_ATTR) === data.key && row.querySelector('.nova-mail-dot')) {
-        continue
-      }
+    for (const data of extractMailboxRows(document, window.location.href)) {
+      const { row } = data
+      if (row.getAttribute(DOT_ATTR) === data.key && row.querySelector('.nova-mail-dot')) continue
 
       row.querySelectorAll('.nova-mail-dot').forEach((old) => old.remove())
 
-      let report = reportCache.get(data.key)
-      if (!report) {
-        report = analyzeMessageLocally(`${data.subject}\n${data.snippet}`, {
-          senderText: data.sender,
-          source: 'email',
-          settings,
-        })
-        reportCache.set(data.key, report)
+      const rowScope: 'preview' | 'full' = data.body ? 'full' : 'preview'
+      const cacheKey = `${rowScope}:${data.key}`
+      let scan = scanCache.get(cacheKey)
+      if (!scan) {
+        scan = scanMail({
+          sender: data.sender,
+          subject: data.subject,
+          snippet: data.snippet,
+          body: data.body,
+          links: data.links,
+          isSpamFolder: data.isSpamFolder,
+        }, settings, rowScope)
+        scanCache.set(cacheKey, scan)
       }
+      const report = scan.report
 
       const dot = document.createElement('button')
       dot.type = 'button'
       dot.className = 'nova-mail-dot'
       dot.dataset.severity = report.severity
-      dot.title = `NOVA scanned this message: ${report.verdict} (${report.riskScore ?? 0}/100) — Click for details`
+      dot.title = `NOVA scanned this message: ${report.verdict}${typeof report.riskScore === 'number' ? ` (${report.riskScore}/100)` : ''} — Click for details`
       dot.setAttribute('aria-label', `NOVA email safety: ${report.verdict}`)
       dot.style.cssText = [
         'display:inline-flex',
@@ -273,16 +492,18 @@ async function initNovaWebmailDots(): Promise<void> {
         `box-shadow:0 0 6px ${colorForSeverity(report.severity)}80`,
       ].join(';')
 
-      const capturedReport = report
+      const capturedScan = scan
       dot.addEventListener('click', (event) => {
         event.preventDefault()
         event.stopPropagation()
-        showEmailPopover(dot, data, capturedReport)
+        showMailPopover(dot, data, capturedScan)
       })
 
       data.anchorEl.prepend(dot)
       row.setAttribute(DOT_ATTR, data.key)
     }
+
+    scanOpenEmail()
   }
 
   let scheduled = false
@@ -297,11 +518,21 @@ async function initNovaWebmailDots(): Promise<void> {
 
   const observer = new MutationObserver(scheduleScan)
   if (document.body) {
-    observer.observe(document.body, { childList: true, subtree: true })
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true })
   }
 
   window.addEventListener('hashchange', () => {
-    reportCache.clear()
+    scanCache.clear()
+    dismissedOpenEmails.clear()
+    resetDots()
+    removeOpenBanner()
+    scheduleScan()
+  })
+  window.addEventListener('popstate', () => {
+    scanCache.clear()
+    dismissedOpenEmails.clear()
+    resetDots()
+    removeOpenBanner()
     scheduleScan()
   })
 
@@ -311,7 +542,10 @@ async function initNovaWebmailDots(): Promise<void> {
       const event = message as ExtensionEvent
       if (event.type === 'SETTINGS_UPDATED') {
         settings = event.settings
-        reportCache.clear()
+        scanCache.clear()
+        dismissedOpenEmails.clear()
+        resetDots()
+        removeOpenBanner()
         scheduleScan()
       }
     })

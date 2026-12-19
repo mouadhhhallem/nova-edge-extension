@@ -200,6 +200,48 @@ try {
     const state = await page.evaluate(() => ({ muted: document.querySelector('video').muted, rate: document.querySelector('video').playbackRate, classes: document.querySelector('#movie_player').className }))
     throw new Error(`Ad playback restore failed: ${JSON.stringify(state)}`, { cause: error })
   }
+  // Webmail fixture on a manifest-matched local origin: inbox row dot plus a
+  // full-body banner for the opened message and its hidden link destination.
+  const webmailFixture = `<!doctype html><title>NOVA Mail fixture</title>
+    <div data-nova-mail-row data-sender="PayPal Billing &lt;service@paypal-account-verify.xyz&gt;"
+      data-subject="Your account has been suspended" data-snippet="Short inbox preview"
+      data-body="Full hidden body text: please confirm your password and send the one-time verification code."
+      data-spam="false"><span data-nova-mail-anchor>Message</span></div>
+    <div id="open-mail" data-nova-mail-open data-sender="Billing &lt;billing@acme-supplies.com&gt;"
+      data-subject="Invoice overdue — verify your account">
+      <p id="open-body">Hidden full body line: confirm your account and share the one-time code shown on your phone.
+        <a href="https://paypal-account-verify.xyz/login?token=fixture">Review invoice</a></p>
+    </div>`
+  await context.route('http://127.0.0.1:8787/webmail-fixture', (route) => route.fulfill({
+    contentType: 'text/html', body: webmailFixture,
+  }))
+  await page.goto('http://127.0.0.1:8787/webmail-fixture')
+  await page.waitForSelector('[data-nova-mail-row] .nova-mail-dot')
+  const rowDot = await page.locator('[data-nova-mail-row] .nova-mail-dot').evaluate((el) => ({
+    severity: el.dataset.severity,
+    title: el.getAttribute('title'),
+  }))
+  assert.equal(rowDot.severity, 'threat')
+  assert.match(rowDot.title, /High-confidence/)
+  await page.waitForSelector('.nova-mail-banner')
+  const mailBanner = await page.locator('.nova-mail-banner').evaluate((el) => ({
+    text: el.textContent,
+    beforeBody: el.nextElementSibling?.id === 'open-body',
+    hasDetails: Boolean(el.querySelector('.nova-mail-banner-details')),
+    hasDeep: Boolean(el.querySelector('.nova-mail-banner-deep')),
+  }))
+  assert.match(mailBanner.text, /NOVA Mail: High-confidence/)
+  assert.match(mailBanner.text, /1 link/)
+  assert.equal(mailBanner.beforeBody, true)
+  assert.equal(mailBanner.hasDetails && mailBanner.hasDeep, true)
+  await page.click('.nova-mail-banner [aria-label="Hide NOVA mail banner"]')
+  await page.waitForFunction(() => !document.querySelector('.nova-mail-banner'))
+  await page.waitForTimeout(150)
+  assert.equal(await page.locator('.nova-mail-banner').count(), 0, 'dismissed mail banner must stay hidden')
+  assert.equal(await page.locator('[data-nova-mail-row] .nova-mail-dot').count(), 1)
+  await page.click('[data-nova-mail-row] .nova-mail-dot')
+  await page.waitForFunction(() => Boolean(document.querySelector('#nova-mail-popover')?.style.left))
+
   // Real-world CMP capture fixtures: adapters must act on selectors, shadow DOM
   // and consent-manager iframes, not just plain cookie text.
   const oneTrustHtml = `<!doctype html><div id="onetrust-banner-sdk">
@@ -304,7 +346,7 @@ try {
   await page.goto('https://www.youtube.com/watch?v=nova-fixture')
   assert.deepEqual(await page.evaluate(() => window.ytInitialPlayerResponse.adPlacements), [1])
   assert.equal(await page.evaluate(() => Boolean(window[Symbol.for('nova.popupGuard')])), false)
-  console.log(`Edge integration passed: ${configuration.rules.length} dynamic rules; fake CAPTCHA and cookie/GPC protection in frames, GitHub content, popups, stale inspections, YouTube response/player replacement and unskippable ad fallback, settings toggles.`)
+  console.log(`Edge integration passed: ${configuration.rules.length} dynamic rules; fake CAPTCHA and cookie/GPC protection in frames, GitHub content, popups, stale inspections, YouTube response/player replacement and interruption-notice suppression, webmail row dots/open-email banner, settings toggles.`)
 } finally {
   await context?.close()
   await rm(profile, { recursive: true, force: true })

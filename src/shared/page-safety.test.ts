@@ -321,3 +321,47 @@ test('YouTube skip observer follows player replacements and leaves normal video 
     assert.equal(clicks, 2)
   } finally { stop(); dom.window.close() }
 })
+
+test('YouTube observer suppresses the new interruption snackbar, legacy toast and enforcement dialog without hiding normal notices', async () => {
+  const dom = page(`<div id="movie_player"><video></video></div>
+    <snackbar-container>
+      <div class="ytSnackbarContainerSnackbarContainer" id="normal-snack"><snackbar-view-model>Link copied to clipboard</snackbar-view-model></div>
+    </snackbar-container>`, 'https://www.youtube.com/watch?v=test')
+  const doc = dom.window.document
+  const stop = observeYoutubeAds(doc)
+  const flush = () => new Promise((resolve) => dom.window.setTimeout(resolve, 0))
+  try {
+    const stack = doc.querySelector('snackbar-container')!
+    stack.insertAdjacentHTML('beforeend', `<div class="ytSnackbarContainerSnackbarContainer ytSnackbarContainerOpened" id="anti-snack" style="display: flex"><snackbar-view-model><span>Experiencing interruptions?</span><span>Find out why</span></snackbar-view-model></div>`)
+    doc.body.insertAdjacentHTML('beforeend', `<div id="toast" class="yt-notification-action-renderer"><div id="text-container"><yt-formatted-string>Experiencing interruptions? Find out why</yt-formatted-string></div></div>`)
+    await flush()
+    assert.equal(doc.querySelector<HTMLElement>('#anti-snack')!.style.display, 'none')
+    assert.equal(doc.querySelector<HTMLElement>('#toast')!.style.display, 'none')
+    assert.equal(doc.querySelector<HTMLElement>('#normal-snack')!.style.display, '')
+    assert.ok(doc.querySelector('#normal-snack snackbar-view-model'))
+
+    // Late text inserted into an already-mounted snackbar is still caught.
+    const late = doc.createElement('snackbar-view-model')
+    stack.prepend(late)
+    await flush()
+    late.textContent = 'Experiencing interruptions?'
+    await flush()
+    assert.equal(late.style.display, 'none')
+
+    // Full-page enforcement warning is hidden and the scroll lock is released.
+    doc.body.style.overflow = 'hidden'
+    doc.body.insertAdjacentHTML('beforeend', `<tp-yt-iron-overlay-backdrop class="opened" id="backdrop"></tp-yt-iron-overlay-backdrop>
+      <tp-yt-paper-dialog id="enforce"><ytd-enforcement-message-view-model>
+        <p>Ad blockers violate YouTube's Terms of Service</p><p>Video playback is blocked unless YouTube is allowlisted or the ad blocker is disabled.</p>
+      </ytd-enforcement-message-view-model></tp-yt-paper-dialog>
+      <tp-yt-paper-dialog id="normal-dialog"><p>Settings</p><button>Close</button></tp-yt-paper-dialog>`)
+    await flush()
+    assert.equal(doc.querySelector<HTMLElement>('#enforce')!.style.display, 'none')
+    assert.equal(doc.querySelector<HTMLElement>('#backdrop')!.style.display, 'none')
+    assert.equal(doc.querySelector<HTMLElement>('#normal-dialog')!.style.display, '')
+    assert.equal(doc.body.style.overflow, '')
+
+    stop()
+    assert.equal(doc.querySelector<HTMLElement>('#anti-snack')!.style.display, 'flex')
+  } finally { stop(); dom.window.close() }
+})
