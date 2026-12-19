@@ -153,6 +153,27 @@ try {
   await context.route('https://www.youtube.com/youtubei/v1/player', (route) => route.fulfill({
     contentType: 'application/json', body: JSON.stringify({ adPlacements: [1], videoDetails: { videoId: 'fetched' }, streamingData: { formats: [{ itag: 18 }] } }),
   }))
+  await context.route('https://www.youtube.com/watch?v=nova-abnormality-fixture', (route) => route.fulfill({
+    contentType: 'text/html', body: `<!doctype html><div id="movie_player"></div>
+    <script>
+      window.__ytPlayerLoads = [];
+      window.ytcfg = { data_: { INNERTUBE_CONTEXT: { client: { clientName: 'WEB', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/143 Safari/537.36' } } } };
+      const player = document.getElementById('movie_player');
+      player.getPlayerResponse = () => ({
+        videoDetails: { videoId: 'fixture-abn', isLive: false },
+        playbackTracking: { videostatsPlaybackUrl: { baseUrl: 'https://www.youtube.com/api/stats/playback?reloadxhr' } },
+        playerConfig: { playbackStartConfig: { startSeconds: 12 } },
+        playabilityStatus: { status: 'OK' },
+      });
+      player.getStatsForNerds = () => ({ debug_info: 'USDAI', buffer_health_seconds: '0.00 s', resolution: '0x0' });
+      player.getProgressState = () => ({ duration: 120, loaded: 0, current: 12 });
+      player.getPlayerStateObject = () => ({ isBuffering: true });
+      player.loadVideoById = (id, start) => { window.__ytPlayerLoads.push([id, start]); };
+      player.seekTo = () => {};
+      player.getPlaylistId = () => null;
+      window.__ytPlayerReady = true;
+    </script>`,
+  }))
   await page.goto('https://www.youtube.com/watch?v=nova-fixture')
   await page.waitForSelector('#nova-youtube-ads', { state: 'attached' })
   const initial = await page.evaluate(() => window.ytInitialPlayerResponse)
@@ -171,6 +192,31 @@ try {
   })
   assert.equal(result.adPlacements, undefined)
   assert.equal(result.videoDetails.videoId, 'fetched')
+  await page.evaluate(() => {
+    const request = {
+      attestationRequest: {},
+      context: { client: { clientName: 'WEB', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/143; channel' } },
+      playbackContext: { contentPlaybackContext: { referer: 'https://www.youtube.com/watch?v=nova-fixture' } },
+    }
+    window.__novaOutboundEdited = JSON.parse(JSON.stringify(request))
+    window.__novaOutboundOriginal = request.context.client.clientScreen === undefined &&
+      !request.playbackContext.contentPlaybackContext.referer.endsWith('#reloadxhr')
+    window.__novaBadCallback = 0
+    window.__novaGoodCallback = 0
+    Promise.resolve()
+      .then(function onAbnormalityDetected() { window.__novaBadCallback = 1 })
+      .then(function normalCallback() { window.__novaGoodCallback = 1 })
+  })
+  await page.waitForFunction(() => window.__novaGoodCallback === 1)
+  const abnormality = await page.evaluate(() => ({
+    edited: window.__novaOutboundEdited,
+    originalUntouched: window.__novaOutboundOriginal,
+    bad: window.__novaBadCallback,
+  }))
+  assert.equal(abnormality.edited.context.client.clientScreen, 'CHANNEL')
+  assert.equal(abnormality.edited.playbackContext.contentPlaybackContext.referer, 'https://www.youtube.com/watch?v=nova-fixture#reloadxhr')
+  assert.equal(abnormality.originalUntouched, true)
+  assert.equal(abnormality.bad, 0)
   // Real media metadata crosses extension worlds; page-defined mock properties do not.
   const audio = Buffer.alloc(44 + 3 * 8000 * 2)
   audio.write('RIFF'); audio.writeUInt32LE(audio.length - 8, 4); audio.write('WAVEfmt ', 8)
@@ -200,6 +246,19 @@ try {
     const state = await page.evaluate(() => ({ muted: document.querySelector('video').muted, rate: document.querySelector('video').playbackRate, classes: document.querySelector('#movie_player').className }))
     throw new Error(`Ad playback restore failed: ${JSON.stringify(state)}`, { cause: error })
   }
+  await page.goto('https://www.youtube.com/watch?v=nova-abnormality-fixture')
+  await page.waitForFunction(() => window.__ytPlayerReady === true)
+  await page.evaluate(() => {
+    new Map().has('onSnackbarMessage')
+    document.body.append(document.createElement('div'))
+  })
+  await page.waitForFunction(() => window.__ytPlayerLoads.length === 1)
+  const recovery = await page.evaluate(() => ({
+    loads: window.__ytPlayerLoads,
+    ua: window.ytcfg.data_.INNERTUBE_CONTEXT.client.userAgent,
+  }))
+  assert.deepEqual(recovery.loads, [['fixture-abn', 12]])
+  assert.match(recovery.ua, /; oaeb\)/)
   // Webmail fixture on a manifest-matched local origin: inbox row dot plus a
   // full-body banner for the opened message and its hidden link destination.
   const webmailFixture = `<!doctype html><title>NOVA Mail fixture</title>
